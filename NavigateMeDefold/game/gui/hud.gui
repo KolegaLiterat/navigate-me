@@ -1,0 +1,45 @@
+script: "/game/gui/hud.gui_script"
+fonts {
+  name: "ui"
+  font: "/assets/fonts/ui.font"
+}
+fonts {
+  name: "ui_md"
+  font: "/assets/fonts/ui_md.font"
+}
+fonts {
+  name: "ui_lg"
+  font: "/assets/fonts/ui_lg.font"
+}
+textures {
+  name: "ui"
+  texture: "/assets/gui/ui.atlas"
+}
+background_color {
+  x: 0.0
+  y: 0.0
+  z: 0.0
+  w: 0.0
+}
+nodes {
+  position {
+    x: 0.0
+    y: 0.0
+  }
+  size {
+    x: 1.0
+    y: 1.0
+  }
+  color {
+    x: 1.0
+    y: 1.0
+    z: 1.0
+    w: 0.0
+  }
+  type: TYPE_BOX
+  id: "root"
+  inherit_alpha: false
+}
+material: "/builtins/materials/gui.material"
+adjust_reference: ADJUST_REFERENCE_PARENT
+max_nodes: 512

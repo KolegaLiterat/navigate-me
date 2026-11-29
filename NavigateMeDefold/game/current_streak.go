@@ -1,0 +1,17 @@
+embedded_components {
+  id: "sprite"
+  type: "sprite"
+  data: "default_animation: \"current_streak\"\n"
+  "material: \"/builtins/materials/sprite.material\"\n"
+  "blend_mode: BLEND_MODE_ALPHA\n"
+  "size {\n"
+  "  x: 8.0\n"
+  "  y: 2.0\n"
+  "}\n"
+  "size_mode: SIZE_MODE_MANUAL\n"
+  "textures {\n"
+  "  sampler: \"texture_sampler\"\n"
+  "  texture: \"/assets/hazards.atlas\"\n"
+  "}\n"
+  ""
+}

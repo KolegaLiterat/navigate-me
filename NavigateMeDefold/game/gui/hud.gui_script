@@ -1,0 +1,1081 @@
+-- Menu, HUD, map and end-of-run screens. Layout is in display pixels (1920x1080).
+
+local config = require("game.data.config")
+local settings = require("game.logic.settings")
+local user_settings = require("game.data.user_settings")
+local ui_flow = require("game.logic.ui_flow")
+
+local UI = config.UI
+local W, H = UI.W, UI.H
+-- Scale: 1 game px = 4 display; mockup 960 = 2× game.
+local G = 4
+
+local function is_html5()
+	local info = sys.get_sys_info()
+	return info and info.system_name == "HTML5"
+end
+
+local function col(c, a)
+	return vmath.vector4(c[1], c[2], c[3], a or c[4] or 1)
+end
+
+local function box(parent, id, x, y, w, h, c, pivot)
+	local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
+	gui.set_texture(n, "ui")
+	gui.play_flipbook(n, hash("white"))
+	gui.set_color(n, col(c))
+	gui.set_pivot(n, pivot or gui.PIVOT_CENTER)
+	gui.set_adjust_mode(n, gui.ADJUST_FIT)
+	if parent then
+		gui.set_parent(n, parent)
+	end
+	gui.set_id(n, id)
+	return n
+end
+
+local function sprite(parent, id, x, y, w, h, anim, c, pivot)
+	local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
+	gui.set_texture(n, "ui")
+	gui.play_flipbook(n, hash(anim))
+	gui.set_color(n, col(c or { 1, 1, 1, 1 }))
+	gui.set_pivot(n, pivot or gui.PIVOT_CENTER)
+	gui.set_adjust_mode(n, gui.ADJUST_FIT)
+	if parent then
+		gui.set_parent(n, parent)
+	end
+	gui.set_id(n, id)
+	return n
+end
+
+local function text(parent, id, x, y, str, font, c, pivot, size_w, size_h)
+	local n = gui.new_text_node(vmath.vector3(x, y, 0), str or "")
+	gui.set_font(n, font or "ui")
+	gui.set_color(n, col(c or UI.COL_TEXT))
+	gui.set_outline(n, col(UI.COL_OUTLINE))
+	gui.set_pivot(n, pivot or gui.PIVOT_CENTER)
+	gui.set_adjust_mode(n, gui.ADJUST_FIT)
+	gui.set_line_break(n, false)
+	if size_w and size_h then
+		gui.set_size(n, vmath.vector3(size_w, size_h, 0))
+	end
+	if parent then
+		gui.set_parent(n, parent)
+	end
+	gui.set_id(n, id)
+	return n
+end
+
+local function set_enabled(n, on)
+	if n then
+		gui.set_enabled(n, on and true or false)
+	end
+end
+
+local function set_screen(self, name)
+	if name ~= self.screen and self.run_saved_path then
+		set_enabled(self.run_saved_path, false)
+		set_enabled(self.run_saved_bg, false)
+	end
+	self.screen = name
+	set_enabled(self.menu_root, name == "menu")
+	set_enabled(self.settings_root, name == "settings")
+	set_enabled(self.credits_root, name == "credits")
+	set_enabled(self.hud_root, name == "hud" or name == "brief")
+	set_enabled(self.map_root, name == "map")
+	set_enabled(self.run_root, name == "run_over")
+	set_enabled(self.brief_root, name == "brief")
+	set_enabled(self.pause_root, name == "pause")
+	-- Menu, pause, settings, credits, run_over: the GUI takes the arrows.
+	if name == "menu" or name == "run_over" or name == "settings" or name == "credits" or name == "pause" then
+		msg.post(".", "acquire_input_focus")
+	else
+		msg.post(".", "release_input_focus")
+	end
+end
+
+-- Triangle ▸/◂: sprite 16×16 (4 px gry).
+local ARROW = 16
+
+local function build_menu(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "menu_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	-- Light dim over the already darkened/blurred frame from main.script.
+	self.menu_dim = box(r, "menu_dim", W * 0.5, H * 0.5, W, H, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.25 })
+	local title_top = H - 48 * G
+	self.menu_title = text(r, "menu_title", W * 0.5, title_top, "NAVIGATE ME", "ui_lg", UI.COL_AMBER, gui.PIVOT_N)
+	local title_h = 40 * G
+	local gap = 24 * G
+	local y0 = title_top - title_h - gap
+	local row_h = 18 * G
+	local row_gap = 3 * G
+	self.menu_items = {}
+	local labels = { "START", "TUTORIAL", "BEST RUN", "SETTINGS", "CREDITS" }
+	if not is_html5() then
+		labels[#labels + 1] = "EXIT"
+	end
+	for i = 1, #labels do
+		local y = y0 - (i - 1) * (row_h + row_gap)
+		local row = gui.new_box_node(vmath.vector3(W * 0.5, y, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_id(row, "menu_row_" .. i)
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local left = sprite(row, "menu_l_" .. i, -220, 0, ARROW, ARROW, "arrow_r", UI.COL_AMBER, gui.PIVOT_E)
+		local lab = text(row, "menu_t_" .. i, 0, 0, labels[i], "ui_md", UI.COL_TEXT, gui.PIVOT_CENTER)
+		local right = sprite(row, "menu_r_" .. i, 220, 0, ARROW, ARROW, "arrow_l", UI.COL_AMBER, gui.PIVOT_W)
+		self.menu_items[i] = {
+			id = labels[i],
+			row = row,
+			label = lab,
+			left = left,
+			right = right,
+			enabled = true,
+		}
+	end
+	self.menu_hint = text(r, "menu_hint", W * 0.5, 14 * G, "ENTER TO START  /  M MUSIC", "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	self.menu_root = r
+	self.menu_sel = 1
+end
+
+local function refresh_menu(self)
+	local has_best = self.has_best == true
+	for i = 1, #self.menu_items do
+		local it = self.menu_items[i]
+		if it.id == "BEST RUN" then
+			it.enabled = has_best
+		else
+			it.enabled = true
+		end
+		local selected = (i == self.menu_sel) and it.enabled
+		local c = UI.COL_TEXT
+		if not it.enabled then
+			c = UI.COL_MUTED
+		elseif selected then
+			c = UI.COL_AMBER
+		end
+		gui.set_color(it.label, col(c))
+		set_enabled(it.left, selected)
+		set_enabled(it.right, selected)
+	end
+	local cur = self.menu_items[self.menu_sel]
+	local hint = "ENTER TO SELECT  /  M MUSIC"
+	if cur and cur.id == "START" then
+		hint = "ENTER TO START  /  M MUSIC"
+	elseif cur and cur.id == "TUTORIAL" then
+		hint = "ENTER TO START  /  M MUSIC"
+	elseif cur and cur.id == "BEST RUN" then
+		hint = "ENTER TO VIEW  /  M MUSIC"
+	elseif cur and cur.id == "SETTINGS" then
+		hint = "ENTER TO OPEN  /  M MUSIC"
+	elseif cur and cur.id == "CREDITS" then
+		hint = "ENTER TO VIEW  /  M MUSIC"
+	elseif cur and cur.id == "EXIT" then
+		hint = "ENTER TO QUIT"
+	end
+	gui.set_text(self.menu_hint, hint)
+end
+
+local function audio_play(name)
+	msg.post("audio#script", "play", { name = name })
+end
+
+local SETTINGS_ROWS = {
+	{ id = "display", label = "DISPLAY" },
+	{ id = "master", label = "MASTER VOLUME" },
+	{ id = "ambient", label = "AMBIENT VOLUME" },
+	{ id = "music", label = "MUSIC VOLUME" },
+	{ id = "mute", label = "MUTE ALL" },
+}
+
+local function settings_value_text(id, s)
+	if id == "display" then
+		return settings.display_label(s)
+	elseif id == "master" then
+		return settings.volume_label(s.master_volume)
+	elseif id == "ambient" then
+		return settings.volume_label(s.ambient_volume)
+	elseif id == "music" then
+		return settings.volume_label(s.music_volume)
+	elseif id == "mute" then
+		return settings.mute_label(s)
+	end
+	return ""
+end
+
+local function build_settings(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "settings_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	box(r, "settings_dim", W * 0.5, H * 0.5, W, H, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.25 })
+	local title_top = H - 48 * G
+	text(r, "settings_title", W * 0.5, title_top, "SETTINGS", "ui_lg", UI.COL_AMBER, gui.PIVOT_N)
+	local title_h = 40 * G
+	local gap = 28 * G
+	local y0 = title_top - title_h - gap
+	local row_h = 20 * G
+	local row_gap = 4 * G
+	self.settings_items = {}
+	for i = 1, #SETTINGS_ROWS do
+		local def = SETTINGS_ROWS[i]
+		local y = y0 - (i - 1) * (row_h + row_gap)
+		local row = gui.new_box_node(vmath.vector3(W * 0.5, y, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_id(row, "set_row_" .. i)
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local left = sprite(row, "set_l_" .. i, -340, 0, ARROW, ARROW, "arrow_r", UI.COL_AMBER, gui.PIVOT_E)
+		local lab = text(row, "set_t_" .. i, -40, 0, def.label, "ui_md", UI.COL_TEXT, gui.PIVOT_E)
+		local val = text(row, "set_v_" .. i, 60, 0, "", "ui_md", UI.COL_TEXT, gui.PIVOT_W)
+		local right = sprite(row, "set_r_" .. i, 340, 0, ARROW, ARROW, "arrow_l", UI.COL_AMBER, gui.PIVOT_W)
+		self.settings_items[i] = {
+			id = def.id,
+			row = row,
+			label = lab,
+			value = val,
+			left = left,
+			right = right,
+		}
+	end
+	self.settings_hint = text(
+		r,
+		"settings_hint",
+		W * 0.5,
+		14 * G,
+		ui_flow.screen_hint("settings"),
+		"ui",
+		UI.COL_MUTED,
+		gui.PIVOT_CENTER
+	)
+	self.settings_root = r
+	self.settings_sel = 1
+	set_enabled(r, false)
+end
+
+local function refresh_settings(self)
+	local s = settings.get()
+	for i = 1, #self.settings_items do
+		local it = self.settings_items[i]
+		local selected = i == self.settings_sel
+		local c = selected and UI.COL_AMBER or UI.COL_TEXT
+		gui.set_color(it.label, col(c))
+		gui.set_color(it.value, col(c))
+		gui.set_text(it.value, settings_value_text(it.id, s))
+		set_enabled(it.left, selected)
+		set_enabled(it.right, selected)
+	end
+end
+
+local function persist_settings(self)
+	user_settings.save(settings.get())
+	msg.post("audio#script", "settings_apply", {})
+	user_settings.apply_display(settings.get())
+	refresh_settings(self)
+end
+
+local function settings_move(self, dir)
+	local n = #self.settings_items
+	self.settings_sel = self.settings_sel + dir
+	if self.settings_sel < 1 then
+		self.settings_sel = n
+	elseif self.settings_sel > n then
+		self.settings_sel = 1
+	end
+	refresh_settings(self)
+	audio_play("ui_switch")
+end
+
+local function settings_nudge(self, dir)
+	local it = self.settings_items[self.settings_sel]
+	if not it then
+		return
+	end
+	local s = settings.get()
+	if it.id == "display" then
+		s = settings.toggle_fullscreen(s)
+	elseif it.id == "master" then
+		s = settings.adjust_volume(s, "master_volume", dir)
+	elseif it.id == "ambient" then
+		s = settings.adjust_volume(s, "ambient_volume", dir)
+	elseif it.id == "music" then
+		s = settings.adjust_volume(s, "music_volume", dir)
+	elseif it.id == "mute" then
+		s = settings.toggle_mute_all(s)
+	end
+	settings.set(s)
+	persist_settings(self)
+	audio_play("ui_switch")
+end
+
+local CREDITS_LINES = {
+	{ text = "NAVIGATE ME", font = "ui_md", color = "amber" },
+	{ text = "", font = "ui", color = "muted" },
+	{ text = "Game design: Adrian Jaworek", font = "ui", color = "text" },
+	{ text = "Programming: Claude Code / Cursor", font = "ui", color = "text" },
+	{ text = "Engine: Defold", font = "ui", color = "text" },
+	{ text = "Tiles and UI: Kenney (kenney.nl), CC0", font = "ui", color = "text" },
+	{ text = "Additional art: Adrian Jaworek (AI-assisted)", font = "ui", color = "text" },
+	{ text = "Storm art: Kinga Baranowska-Jaworek", font = "ui", color = "text" },
+	{ text = "Font: New HiScore by Rodrigo Andrade (bsl.itch.io), CC BY 4.0", font = "ui", color = "text" },
+	{ text = "Music: generated with ACE-Step 1.5", font = "ui", color = "text" },
+	{ text = "Sound effects: synthesized for this game", font = "ui", color = "text" },
+	{ text = "Ambient sounds (Freesound, CC0):", font = "ui", color = "text" },
+	{ text = "sengjinn, lennyboy, eardeer, colorsCrimsonTears", font = "ui", color = "text" },
+	{ text = "", font = "ui", color = "muted" },
+	{ text = "Made for GitHub Game Off 2026", font = "ui", color = "amber" },
+}
+
+local function build_credits(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "credits_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	box(r, "credits_dim", W * 0.5, H * 0.5, W, H, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.25 })
+	local y = H - 36 * G
+	local line_h = 14 * G
+	for i = 1, #CREDITS_LINES do
+		local line = CREDITS_LINES[i]
+		local c = UI.COL_TEXT
+		if line.color == "amber" then
+			c = UI.COL_AMBER
+		elseif line.color == "muted" then
+			c = UI.COL_MUTED
+		end
+		if line.text ~= "" then
+			text(r, "cred_" .. i, W * 0.5, y, line.text, line.font or "ui", c, gui.PIVOT_N, W - 48 * G, line_h)
+		end
+		y = y - line_h
+	end
+	self.credits_hint = text(r, "credits_hint", W * 0.5, 14 * G, ui_flow.screen_hint("credits"), "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	self.credits_root = r
+	set_enabled(r, false)
+end
+
+local function menu_move(self, dir)
+	local n = #self.menu_items
+	local i = self.menu_sel
+	for _ = 1, n do
+		i = i + dir
+		if i < 1 then
+			i = n
+		elseif i > n then
+			i = 1
+		end
+		if self.menu_items[i].enabled then
+			self.menu_sel = i
+			refresh_menu(self)
+			audio_play("ui_switch")
+			return
+		end
+	end
+end
+
+-- Gameplay mockup: SEG 8 game px (font ui=32), number 12 game px (ui_md=48), #f3e6c4.
+-- Gaps: 4 px gry SEG→numer, 8 px gry numer→ships. Metryki: resource.get_text_metrics.
+
+-- resource.get_text_metrics = advance width without the bitmap outline (outline_width in .font).
+-- Do layoutu we add pad dependent from em fontu, so SEG/numer/ships  not ate.
+local function font_em(font_hash)
+	if font_hash == hash("ui_md") then
+		return 48
+	elseif font_hash == hash("ui_lg") then
+		return 96
+	end
+	return 32 -- ui
+end
+
+local function text_metrics(node, str)
+	str = str or gui.get_text(node)
+	local font_name = gui.get_font(node)
+	local font = gui.get_font_resource(font_name)
+	local m = resource.get_text_metrics(font, str)
+	local em = font_em(font_name)
+	local pad = math.max(10, math.floor(em * 0.3))
+	local w = (m and m.width) or 0
+	local h = (m and m.height) or em
+	if w < em * 0.35 * math.max(1, #str) then
+		w = math.max(1, #str) * em * 0.7
+	end
+	if h < em * 0.5 then
+		h = em
+	end
+	return {
+		width = w + pad * 2,
+		height = h + pad * 2,
+	}
+end
+
+local function build_hud(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "hud_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	local edge = 8 * G
+	local pad = 8 * G
+	local vpad = 4 * G
+	local gap = 8 * G -- 8 px gry: numer → ships (i between grupami)
+	local seg_num_gap = 4 * G -- 4 px gry: SEG → numer
+	local panel_h = 22 * G
+	self.hud_panel = box(r, "hud_panel", edge, H - edge, 200, panel_h, UI.COL_BG_HUD, gui.PIVOT_NW)
+	local mid_y = -panel_h * 0.5
+	self.hud_seg_lbl = text(self.hud_panel, "hud_seg_lbl", pad, mid_y, "SEG", "ui", UI.COL_MUTED, gui.PIVOT_W)
+	local seg_m = text_metrics(self.hud_seg_lbl, "SEG")
+	local seg_w = math.max((seg_m and seg_m.width) or 0, 14 * G)
+	local num_x = pad + seg_w + seg_num_gap
+	-- Start from "123", so box glyphs was from razu on 3 cyfry (set_text "1" potem not narrows renderu).
+	self.hud_seg_num = text(self.hud_panel, "hud_seg_num", num_x, mid_y, "123", "ui_md", UI.COL_TEXT, gui.PIVOT_W)
+	local num_m = text_metrics(self.hud_seg_num, "123")
+	local num_h = math.max((num_m and num_m.height) or 0, 14 * G)
+	panel_h = math.max(UI.SHIP_ICON + 2 * vpad, num_h + 2 * vpad)
+	mid_y = -panel_h * 0.5
+	gui.set_size(self.hud_panel, vmath.vector3(200, panel_h, 0))
+	gui.set_position(self.hud_seg_lbl, vmath.vector3(pad, mid_y, 0))
+	gui.set_position(self.hud_seg_num, vmath.vector3(num_x, mid_y, 0))
+	local num_w = math.max((num_m and num_m.width) or 0, 24 * G)
+	local hp_x = num_x + num_w + gap
+	local seg_w_hp = UI.HP_SEG_W or 10
+	local seg_h_hp = UI.HP_SEG_H or 28
+	local seg_gap = UI.HP_SEG_GAP or 2
+	local hp_max = config.SHIP_HP or 10
+	self.hud_hp = {}
+	for i = 1, hp_max do
+		local n = box(
+			self.hud_panel,
+			"hud_hp_" .. i,
+			hp_x + (i - 1) * (seg_w_hp + seg_gap),
+			mid_y,
+			seg_w_hp,
+			seg_h_hp,
+			UI.COL_SHIP[1],
+			gui.PIVOT_W
+		)
+		self.hud_hp[i] = n
+	end
+	local find_x = hp_x + hp_max * (seg_w_hp + seg_gap) - seg_gap + gap
+	self.hud_finds = {}
+	for i = 1, UI.FINDS_MAX do
+		local n = box(self.hud_panel, "hud_find_" .. i, find_x + (i - 1) * (UI.FIND_DOT + 4), mid_y, UI.FIND_DOT, UI.FIND_DOT, UI.COL_EMPTY, gui.PIVOT_W)
+		self.hud_finds[i] = n
+	end
+	local content_w = (UI.FINDS_MAX > 0) and (find_x + UI.FINDS_MAX * (UI.FIND_DOT + 4) - 4 + pad) or (find_x - gap + pad)
+	panel_h = math.max(seg_h_hp + 2 * vpad, num_h + 2 * vpad)
+	mid_y = -panel_h * 0.5
+	gui.set_size(self.hud_panel, vmath.vector3(content_w, panel_h, 0))
+	self._hud_layout = {
+		pad = pad, panel_h = panel_h, gap = gap, mid_y = mid_y, seg_num_gap = seg_num_gap,
+		seg_w = seg_w, vpad = vpad,
+		hp_x = hp_x, seg_w_hp = seg_w_hp, seg_h_hp = seg_h_hp, seg_gap = seg_gap, hp_max = hp_max,
+	}
+	-- One muted line: steer, map, pause. Nothing else on the water.
+	self.hud_hint = text(r, "hud_hint", W * 0.5, 12 * G, "", "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	set_enabled(self.hud_hint, false)
+	self.hud_root = r
+end
+
+local function refresh_hud(self, st)
+	if not st then
+		return
+	end
+	local seg = st.segment or st.level or 1
+	local lbl = st.seg_label or "SEG"
+	local s = st.seg_num or tostring(seg)
+	local L = self._hud_layout
+	-- Przelicz SEG/LESSON i numer z metryk (outline wliczony w text_metrics).
+	local seg_m = text_metrics(self.hud_seg_lbl, lbl)
+	local seg_w = math.max((seg_m and seg_m.width) or 0, L.seg_w or (14 * G))
+	local num_x = L.pad + seg_w + L.seg_num_gap
+	gui.set_text(self.hud_seg_lbl, lbl)
+	gui.set_position(self.hud_seg_lbl, vmath.vector3(L.pad, L.mid_y, 0))
+	gui.set_text(self.hud_seg_num, s)
+	gui.set_color(self.hud_seg_num, col(UI.COL_TEXT))
+	gui.set_outline(self.hud_seg_num, col(UI.COL_OUTLINE))
+	gui.set_position(self.hud_seg_num, vmath.vector3(num_x, L.mid_y, 0))
+	local num_m = text_metrics(self.hud_seg_num, s)
+	local num_w = math.max((num_m and num_m.width) or 0, math.max(1, #s) * 8 * G)
+	local hp_x = num_x + num_w + L.gap
+	local seg_w_hp = L.seg_w_hp or UI.HP_SEG_W or 10
+	local seg_gap = L.seg_gap or UI.HP_SEG_GAP or 2
+	local hp_max = L.hp_max or st.hp_max or config.SHIP_HP or 10
+	for i = 1, hp_max do
+		gui.set_position(self.hud_hp[i], vmath.vector3(hp_x + (i - 1) * (seg_w_hp + seg_gap), L.mid_y, 0))
+	end
+	local find_x = hp_x + hp_max * (seg_w_hp + seg_gap) - seg_gap + L.gap
+	for i = 1, UI.FINDS_MAX do
+		gui.set_position(self.hud_finds[i], vmath.vector3(find_x + (i - 1) * (UI.FIND_DOT + 4), L.mid_y, 0))
+	end
+	local content_w = (UI.FINDS_MAX > 0) and (find_x + UI.FINDS_MAX * (UI.FIND_DOT + 4) - 4 + L.pad) or (find_x - L.gap + L.pad)
+	gui.set_size(self.hud_panel, vmath.vector3(content_w, L.panel_h, 0))
+
+	local hp = st.hp
+	if hp == nil then
+		-- Legacy: ships → approximation HP
+		hp = st.ships or hp_max
+	end
+	local flash = st.hp_flash == true
+	local alive_c = UI.COL_SHIP[1]
+	local dead_c = { alive_c[1] * 0.35, alive_c[2] * 0.35, alive_c[3] * 0.35, 0.55 }
+	if flash then
+		alive_c = UI.COL_AMBER
+	end
+	for i = 1, hp_max do
+		local on = i <= hp
+		gui.set_color(self.hud_hp[i], col(on and alive_c or dead_c))
+	end
+	local finds = st.finds or 0
+	for i = 1, UI.FINDS_MAX do
+		gui.set_color(self.hud_finds[i], col(i <= finds and UI.COL_AMBER or UI.COL_EMPTY))
+	end
+	local hint = st.hint_text
+	if type(hint) == "string" and hint ~= "" then
+		gui.set_text(self.hud_hint, hint)
+		local a = st.hint_alpha
+		if a == nil then
+			a = 1
+		end
+		local c = UI.COL_MUTED
+		gui.set_color(self.hud_hint, vmath.vector4(c[1], c[2], c[3], a))
+		set_enabled(self.hud_hint, true)
+	else
+		set_enabled(self.hud_hint, false)
+	end
+end
+
+local function build_map(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "map_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	self.map_title = text(r, "map_title", 16 * G, H - 16 * G, "MAP", "ui_md", UI.COL_AMBER, gui.PIVOT_NW)
+	self.map_legend = {}
+	local lx = W - 16 * G
+	-- Jedna route + markery hits
+	do
+		local c = UI.COL_SHIP[1]
+		local row = gui.new_box_node(vmath.vector3(lx, H - 18 * G, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_pivot(row, gui.PIVOT_E)
+		gui.set_id(row, "map_leg_1")
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local num = text(row, "map_leg_n_1", 0, 0, "ROUTE", "ui", c, gui.PIVOT_E)
+		local bar = box(row, "map_leg_b_1", -90, 0, 32, 8, c, gui.PIVOT_E)
+		self.map_legend[1] = { row = row, num = num, bar = bar }
+		lx = lx - 200
+		local hit_c = UI.COL_NEWBEST
+		local row2 = gui.new_box_node(vmath.vector3(lx, H - 18 * G, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row2, r)
+		gui.set_pivot(row2, gui.PIVOT_E)
+		gui.set_id(row2, "map_leg_hit")
+		gui.set_size_mode(row2, gui.SIZE_MODE_AUTO)
+		local num2 = text(row2, "map_leg_n_hit", 0, 0, "HIT", "ui", hit_c, gui.PIVOT_E)
+		local bar2 = box(row2, "map_leg_b_hit", -60, 0, 10, 10, hit_c, gui.PIVOT_E)
+		self.map_legend[2] = { row = row2, num = num2, bar = bar2 }
+	end
+	self.map_scroll_bg = box(r, "map_scroll_bg", 16 * G, 34 * G, W - 32 * G, 8, UI.COL_SCROLL_BG, gui.PIVOT_W)
+	self.map_scroll_fg = box(r, "map_scroll_fg", 16 * G, 34 * G, 120, 8, UI.COL_MUTED, gui.PIVOT_W)
+	self.map_hint = text(r, "map_hint", W * 0.5, 12 * G, ui_flow.screen_hint("map"), "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	self.map_root = r
+end
+
+local function refresh_map_scroll(self, frac, thumb)
+	frac = math.max(0, math.min(1, frac or 0))
+	thumb = math.max(0.08, math.min(1, thumb or 0.28))
+	local track_w = W - 32 * G
+	local tw = track_w * thumb
+	local x = 16 * G + (track_w - tw) * frac
+	gui.set_position(self.map_scroll_fg, vmath.vector3(x, 34 * G, 0))
+	gui.set_size(self.map_scroll_fg, vmath.vector3(tw, 8, 0))
+end
+
+local function build_runover(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "run_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	-- Mockup: count at top 14 game px (PIVOT_NW); SEGMENTS on shared base (12 px font vs 24).
+	local num_top = H - 14 * G
+	local seg_top = H - 26 * G -- bottom obu labels ≈ 38 px gry from the top
+	self.run_num = text(r, "run_num", 16 * G, num_top, "7", "ui_lg", UI.COL_AMBER, gui.PIVOT_NW)
+	self.run_seg_lbl = text(r, "run_seg_lbl", 16 * G + 140, seg_top, "SEGMENTS", "ui_md", UI.COL_TEXT, gui.PIVOT_NW)
+	self.run_newbest = text(r, "run_newbest", W - 16 * G, H - 20 * G, "NEW BEST", "ui", UI.COL_NEWBEST, gui.PIVOT_NE)
+	self.run_legs = {}
+	do
+		local c = UI.COL_SHIP[1]
+		local row = gui.new_box_node(vmath.vector3(16 * G, 54 * G, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_pivot(row, gui.PIVOT_W)
+		gui.set_id(row, "run_leg_1")
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local bar = box(row, "run_leg_b_1", 0, 0, 32, 8, c, gui.PIVOT_W)
+		local lab = text(row, "run_leg_t_1", 48, 0, "REACH SEG 1", "ui", UI.COL_TEXT, gui.PIVOT_W)
+		self.run_legs[1] = { row = row, bar = bar, lab = lab }
+	end
+	self.run_opts = {}
+	local opt_ids = { "MENU", "SAVE MAP", "AGAIN" }
+	local ox = W - 16 * G
+	for i = #opt_ids, 1, -1 do
+		local id = opt_ids[i]
+		local row = gui.new_box_node(vmath.vector3(ox, 12 * G, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_pivot(row, gui.PIVOT_E)
+		gui.set_id(row, "run_opt_" .. i)
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local lab_w = (id == "SAVE MAP") and 180 or 120
+		local arrow = sprite(row, "run_opt_a_" .. i, -(lab_w + 8), 0, ARROW, ARROW, "arrow_r", UI.COL_AMBER, gui.PIVOT_E)
+		local lab = text(row, "run_opt_t_" .. i, 0, 0, id, "ui", UI.COL_TEXT, gui.PIVOT_E)
+		self.run_opts[i] = { id = id, row = row, lab = lab, arrow = arrow }
+		ox = ox - ((id == "SAVE MAP") and 280 or 200)
+	end
+	-- "SAVED" on its own dark plate (the plate is what gets shown / hidden).
+	self.run_saved = box(r, "run_saved_plate", W * 0.5, H * 0.5, 56 * G, 18 * G, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.92 })
+	self.run_saved_label = text(self.run_saved, "run_saved", 0, 0, "SAVED", "ui_md", UI.COL_AMBER, gui.PIVOT_CENTER)
+	set_enabled(self.run_saved, false)
+	-- Dark plate behind the save path so it reads over the map.
+	self.run_saved_bg = box(r, "run_saved_bg", W * 0.5, H * 0.5 - 22 * G, 10, 14 * G, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.92 })
+	set_enabled(self.run_saved_bg, false)
+	self.run_saved_path = text(r, "run_saved_path", W * 0.5, H * 0.5 - 22 * G, "", "ui", UI.COL_TEXT, gui.PIVOT_CENTER)
+	set_enabled(self.run_saved_path, false)
+	self.run_hint = text(r, "run_hint", W * 0.5, 28 * G, ui_flow.screen_hint("run_over"), "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	self.run_root = r
+	self.run_sel = 3
+end
+
+local function refresh_runover(self, st)
+	if not st then
+		return
+	end
+	local n = st.segments or 1
+	gui.set_text(self.run_num, tostring(n))
+	local digits = #tostring(n)
+	local num_w = digits * (28 * G)
+	local num_top = H - 14 * G
+	local seg_top = H - 26 * G
+	gui.set_position(self.run_num, vmath.vector3(16 * G, num_top, 0))
+	gui.set_position(self.run_seg_lbl, vmath.vector3(16 * G + num_w + 8 * G, seg_top, 0))
+	set_enabled(self.run_newbest, st.new_best == true)
+	local reach = st.ship_reach or { 1 }
+	local reach_n = reach[1] or st.segments or 1
+	if self.run_legs[1] then
+		gui.set_text(self.run_legs[1].lab, string.format("REACH SEG %d", reach_n))
+	end
+	for i = 1, #self.run_opts do
+		local it = self.run_opts[i]
+		local selected = (i == self.run_sel)
+		local c = UI.COL_TEXT
+		if it.id == "MENU" and not selected then
+			c = UI.COL_MUTED
+		elseif selected then
+			c = UI.COL_AMBER
+		end
+		gui.set_color(it.lab, col(c))
+		set_enabled(it.arrow, selected)
+	end
+	if st.saved_flash then
+		set_enabled(self.run_saved, true)
+		gui.set_text(self.run_saved_label, "SAVED")
+	else
+		set_enabled(self.run_saved, false)
+	end
+end
+
+local function run_move(self, dir)
+	local n = #self.run_opts
+	self.run_sel = self.run_sel + dir
+	if self.run_sel < 1 then
+		self.run_sel = n
+	elseif self.run_sel > n then
+		self.run_sel = 1
+	end
+	refresh_runover(self, self._run_st)
+	audio_play("ui_switch")
+end
+
+local function build_brief(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "brief_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	box(r, "brief_dim", W * 0.5, H * 0.5, W, H, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.55 })
+	local pw, ph = 1280, 300
+	box(r, "brief_panel", W * 0.5, H * 0.5, pw, ph, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.96 })
+	self.brief_l1 = text(r, "brief_l1", W * 0.5, H * 0.5 + 48, "", "ui_md", UI.COL_TEXT, gui.PIVOT_CENTER)
+	self.brief_l2 = text(r, "brief_l2", W * 0.5, H * 0.5 - 20, "", "ui_md", UI.COL_TEXT, gui.PIVOT_CENTER)
+	self.brief_press = text(
+		r,
+		"brief_press",
+		W * 0.5,
+		H * 0.5 - 110,
+		ui_flow.screen_hint("brief"),
+		"ui",
+		UI.COL_MUTED,
+		gui.PIVOT_CENTER
+	)
+	set_enabled(self.brief_press, false)
+	self.brief_root = r
+	set_enabled(r, false)
+end
+
+local function refresh_brief(self, message)
+	message = message or {}
+	gui.set_text(self.brief_l1, message.line1 or "")
+	gui.set_text(self.brief_l2, message.line2 or "")
+	set_enabled(self.brief_l2, (message.line2 or "") ~= "")
+	set_enabled(self.brief_press, message.show_press == true)
+end
+
+local function build_pause(self, root)
+	local r = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(0, 0, 0))
+	if root then
+		gui.set_parent(r, root)
+	end
+	gui.set_id(r, "pause_root")
+	gui.set_size_mode(r, gui.SIZE_MODE_AUTO)
+	box(r, "pause_dim", W * 0.5, H * 0.5, W, H, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.62 })
+	local pw, ph = 880, 400
+	local cy = H * 0.5
+	box(r, "pause_panel", W * 0.5, cy, pw, ph, { UI.COL_BG[1], UI.COL_BG[2], UI.COL_BG[3], 0.96 })
+	text(r, "pause_title", W * 0.5, cy + 145, "PAUSE", "ui_lg", UI.COL_AMBER, gui.PIVOT_CENTER)
+	self.pause_items = {}
+	local labels = ui_flow.PAUSE_ITEMS
+	local row_y = { cy + 40, cy - 30, cy - 100 }
+	for i = 1, #labels do
+		local y = row_y[i]
+		local row = gui.new_box_node(vmath.vector3(W * 0.5, y, 0), vmath.vector3(0, 0, 0))
+		gui.set_parent(row, r)
+		gui.set_id(row, "pause_row_" .. i)
+		gui.set_size_mode(row, gui.SIZE_MODE_AUTO)
+		local left = sprite(row, "pause_l_" .. i, -300, 0, ARROW, ARROW, "arrow_r", UI.COL_AMBER, gui.PIVOT_E)
+		local lab = text(row, "pause_t_" .. i, 0, 0, labels[i], "ui_md", UI.COL_TEXT, gui.PIVOT_CENTER)
+		local right = sprite(row, "pause_r_" .. i, 300, 0, ARROW, ARROW, "arrow_l", UI.COL_AMBER, gui.PIVOT_W)
+		self.pause_items[i] = { id = labels[i], label = lab, left = left, right = right }
+	end
+	self.pause_hint = text(r, "pause_hint", W * 0.5, 14 * G, ui_flow.screen_hint("pause"), "ui", UI.COL_MUTED, gui.PIVOT_CENTER)
+	self.pause_root = r
+	self.pause_state = ui_flow.new_pause()
+	set_enabled(r, false)
+end
+
+local function refresh_pause(self)
+	local sel = (self.pause_state and self.pause_state.sel) or 1
+	for i = 1, #self.pause_items do
+		local it = self.pause_items[i]
+		local selected = i == sel
+		gui.set_color(it.label, col(selected and UI.COL_AMBER or UI.COL_TEXT))
+		set_enabled(it.left, selected)
+		set_enabled(it.right, selected)
+	end
+end
+
+local function pause_move(self, dir)
+	self.pause_state = self.pause_state or ui_flow.new_pause()
+	ui_flow.pause_move(self.pause_state, dir)
+	refresh_pause(self)
+	audio_play("ui_switch")
+end
+
+local function pause_confirm(self)
+	local id = ui_flow.pause_choice(self.pause_state or ui_flow.new_pause())
+	if id == "SETTINGS" then
+		audio_play("ui_confirm")
+		self.settings_back = "pause"
+		self.settings_sel = 1
+		refresh_settings(self)
+		set_screen(self, "settings")
+	elseif id == "RESUME" then
+		msg.post("game#script", "ui_action", { action = "pause", item = "RESUME" })
+	elseif id == "QUIT TO MENU" then
+		msg.post("game#script", "ui_action", { action = "pause", item = "QUIT" })
+	end
+end
+
+function init(self)
+	user_settings.load()
+	build_menu(self, nil)
+	build_settings(self, nil)
+	build_credits(self, nil)
+	build_hud(self, nil)
+	build_map(self, nil)
+	build_runover(self, nil)
+	build_brief(self, nil)
+	build_pause(self, nil)
+	self.settings_back = "menu"
+	self.has_best = false
+	self.screen = "menu"
+	self._run_st = { segments = 1, ship_reach = { 1, 1, 1 }, new_best = false }
+	self._saved_timer = 0
+	refresh_menu(self)
+	refresh_settings(self)
+	set_screen(self, "menu")
+	msg.post(".", "acquire_input_focus")
+end
+
+function final(self)
+end
+
+function update(self, dt)
+	if self._saved_timer and self._saved_timer > 0 then
+		self._saved_timer = self._saved_timer - dt
+		if self._saved_timer <= 0 then
+			set_enabled(self.run_saved, false)
+			if self._run_st then
+				self._run_st.saved_flash = false
+			end
+		end
+	end
+end
+
+function on_message(self, message_id, message, sender)
+	if message_id == hash("ui_set") then
+		local screen = message.screen or "hud"
+		if message.has_best ~= nil then
+			self.has_best = message.has_best
+		end
+		if screen == "menu" then
+			-- main.script calls push_ui_menu co frame — not zamykaj SETTINGS/CREDITS.
+			if self.screen == "settings" or self.screen == "credits" then
+				refresh_menu(self)
+				return
+			end
+			set_screen(self, "menu")
+			if message.select then
+				for i = 1, #self.menu_items do
+					if self.menu_items[i].id == message.select and self.menu_items[i].enabled then
+						self.menu_sel = i
+						break
+					end
+				end
+			end
+			refresh_menu(self)
+		elseif screen == "hud" then
+			set_screen(self, "hud")
+			refresh_hud(self, message)
+		elseif screen == "map" then
+			set_screen(self, "map")
+			refresh_map_scroll(self, message.scroll_frac, message.scroll_thumb)
+		elseif screen == "run_over" then
+			set_screen(self, "run_over")
+			self._run_st = {
+				segments = message.segments or 1,
+				ship_reach = message.ship_reach or { 1, 1, 1 },
+				new_best = message.new_best == true,
+				saved_flash = message.saved_flash == true,
+			}
+			if message.select_opt then
+				for i = 1, #self.run_opts do
+					if self.run_opts[i].id == message.select_opt then
+						self.run_sel = i
+						break
+					end
+				end
+			elseif not self.run_sel then
+				self.run_sel = 3
+			end
+			refresh_runover(self, self._run_st)
+			if message.saved_flash then
+				self._saved_timer = 1.2
+			end
+		elseif screen == "brief" then
+			set_screen(self, "brief")
+			refresh_hud(self, message)
+			refresh_brief(self, message)
+		elseif screen == "pause" then
+			if message.reset then
+				self.pause_state = ui_flow.new_pause()
+			end
+			self.pause_state = self.pause_state or ui_flow.new_pause()
+			set_screen(self, "pause")
+			refresh_pause(self)
+		elseif screen == "hidden" then
+			set_screen(self, "hidden")
+		end
+	elseif message_id == hash("ui_saved") then
+		if self.screen == "run_over" then
+			self._run_st = self._run_st or {}
+			self._run_st.saved_flash = true
+			set_enabled(self.run_saved, true)
+			if message and message.path then
+				gui.set_text(self.run_saved_path, message.path)
+				local m = resource.get_text_metrics(gui.get_font_resource(gui.get_font(self.run_saved_path)), message.path)
+				local sc = gui.get_scale(self.run_saved_path)
+				local bs = gui.get_size(self.run_saved_bg)
+				bs.x = m.width * sc.x + 20 * G
+				gui.set_size(self.run_saved_bg, bs)
+				set_enabled(self.run_saved_bg, true)
+				set_enabled(self.run_saved_path, true)
+			end
+			self._saved_timer = 1.2
+		end
+	elseif message_id == hash("settings_changed") then
+		if self.screen == "settings" then
+			refresh_settings(self)
+		end
+	elseif message_id == hash("open_settings") then
+		self.settings_back = message.from or "menu"
+		self.settings_sel = 1
+		refresh_settings(self)
+		set_screen(self, "settings")
+	elseif message_id == hash("open_credits") then
+		set_screen(self, "credits")
+	elseif message_id == hash("hud_update") then
+		if self.screen == "map" or self.screen == "run_over" or self.screen == "menu"
+			or self.screen == "settings" or self.screen == "credits"
+			or self.screen == "pause" or self.screen == "brief"
+		then
+			return
+		end
+		set_screen(self, "hud")
+		refresh_hud(self, {
+			segment = message.segment or message.level or 1,
+			hp = message.hp,
+			hp_max = message.hp_max or config.SHIP_HP or 10,
+			hp_flash = message.hp_flash == true,
+			ships = message.ships,
+			ships_total = message.ships_total,
+			finds = message.finds or 0,
+			hint_text = message.hint_text,
+			hint_alpha = message.hint_alpha,
+		})
+	elseif message_id == hash("map_overlay") then
+	elseif message_id == hash("level_message") then
+		set_screen(self, "hud")
+	elseif message_id == hash("hide_result") then
+		if self.screen == "map" or self.screen == "run_over" then
+			set_screen(self, "hud")
+		end
+	elseif message_id == hash("phase_changed") then
+	end
+end
+
+local REPEAT_IDS = { master = true, ambient = true, music = true }
+
+-- Holding left/right on a volume row keeps adjusting it (key repeat).
+local function is_volume_repeat(self, action_id, action)
+	if not action.repeated or self.screen ~= "settings" then
+		return false
+	end
+	if action_id ~= hash("phase_down") and action_id ~= hash("phase_up") then
+		return false
+	end
+	local it = self.settings_items and self.settings_items[self.settings_sel]
+	return it ~= nil and REPEAT_IDS[it.id] == true
+end
+
+function on_input(self, action_id, action)
+	if not action.pressed and not is_volume_repeat(self, action_id, action) then
+		return
+	end
+	msg.post("audio#script", "unlock")
+	if self.screen == "menu" then
+		if action_id == hash("map_scroll_up") then
+			menu_move(self, -1)
+			return true
+		elseif action_id == hash("map_scroll_down") or action_id == hash("map_save") then
+			-- map_save = S (WASD w bottom w menu)
+			menu_move(self, 1)
+			return true
+		elseif action_id == hash("phase_up") then
+			-- RIGHT/D: in the menu also moves up (as before) — no value change
+			menu_move(self, -1)
+			return true
+		elseif action_id == hash("phase_down") then
+			menu_move(self, 1)
+			return true
+		elseif action_id == hash("confirm") then
+			local it = self.menu_items[self.menu_sel]
+			if it and it.enabled then
+				if it.id == "SETTINGS" then
+					audio_play("ui_confirm")
+					self.settings_back = "menu"
+					self.settings_sel = 1
+					refresh_settings(self)
+					set_screen(self, "settings")
+				elseif it.id == "CREDITS" then
+					audio_play("ui_confirm")
+					set_screen(self, "credits")
+				else
+					msg.post("game#script", "ui_action", { action = "menu", item = it.id })
+				end
+			end
+			return true
+		end
+	elseif self.screen == "settings" then
+		if action_id == hash("map_scroll_up") then
+			settings_move(self, -1)
+			return true
+		elseif action_id == hash("map_scroll_down") or action_id == hash("map_save") then
+			settings_move(self, 1)
+			return true
+		elseif action_id == hash("phase_down") then
+			settings_nudge(self, -1)
+			return true
+		elseif action_id == hash("phase_up") then
+			settings_nudge(self, 1)
+			return true
+		elseif action_id == hash("map_close") then
+			audio_play("ui_switch")
+			persist_settings(self)
+			if self.settings_back == "pause" then
+				set_screen(self, "pause")
+				refresh_pause(self)
+			else
+				set_screen(self, "menu")
+				refresh_menu(self)
+			end
+			return true
+		end
+	elseif self.screen == "pause" then
+		if action_id == hash("map_scroll_up") or action_id == hash("phase_up") then
+			pause_move(self, -1)
+			return true
+		elseif action_id == hash("map_scroll_down") or action_id == hash("map_save") or action_id == hash("phase_down") then
+			pause_move(self, 1)
+			return true
+		elseif action_id == hash("confirm") then
+			pause_confirm(self)
+			return true
+		elseif action_id == hash("map_close") then
+			msg.post("game#script", "ui_action", { action = "pause", item = "RESUME" })
+			return true
+		end
+	elseif self.screen == "credits" then
+		if action_id == hash("map_close") then
+			audio_play("ui_switch")
+			set_screen(self, "menu")
+			refresh_menu(self)
+			return true
+		end
+	elseif self.screen == "run_over" then
+		if action_id == hash("phase_down") then
+			run_move(self, -1)
+			return true
+		elseif action_id == hash("phase_up") then
+			run_move(self, 1)
+			return true
+		elseif action_id == hash("confirm") then
+			local it = self.run_opts[self.run_sel]
+			if it then
+				msg.post("game#script", "ui_action", { action = "run_over", item = it.id })
+			end
+			return true
+		elseif action_id == hash("map_save") then
+			msg.post("game#script", "ui_action", { action = "run_over", item = "SAVE MAP" })
+			return true
+		elseif action_id == hash("restart") then
+			msg.post("game#script", "ui_action", { action = "run_over", item = "AGAIN" })
+			return true
+		end
+	end
+end

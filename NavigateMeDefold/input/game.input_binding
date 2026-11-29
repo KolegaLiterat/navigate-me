@@ -1,0 +1,76 @@
+key_trigger {
+  input: KEY_LEFT
+  action: "phase_down"
+}
+key_trigger {
+  input: KEY_A
+  action: "phase_down"
+}
+key_trigger {
+  input: KEY_RIGHT
+  action: "phase_up"
+}
+key_trigger {
+  input: KEY_D
+  action: "phase_up"
+}
+key_trigger {
+  input: KEY_R
+  action: "restart"
+}
+key_trigger {
+  input: KEY_N
+  action: "level_next"
+}
+key_trigger {
+  input: KEY_P
+  action: "level_prev"
+}
+key_trigger {
+  input: KEY_M
+  action: "music_mute"
+}
+key_trigger {
+  input: KEY_TAB
+  action: "map_toggle"
+}
+key_trigger {
+  input: KEY_ESC
+  action: "map_close"
+}
+key_trigger {
+  input: KEY_UP
+  action: "map_scroll_up"
+}
+key_trigger {
+  input: KEY_W
+  action: "map_scroll_up"
+}
+key_trigger {
+  input: KEY_DOWN
+  action: "map_scroll_down"
+}
+key_trigger {
+  input: KEY_S
+  action: "map_save"
+}
+key_trigger {
+  input: KEY_ENTER
+  action: "confirm"
+}
+key_trigger {
+  input: KEY_KP_ENTER
+  action: "confirm"
+}
+mouse_trigger {
+  input: MOUSE_WHEEL_UP
+  action: "phase_wheel_up"
+}
+mouse_trigger {
+  input: MOUSE_WHEEL_DOWN
+  action: "phase_wheel_down"
+}
+mouse_trigger {
+  input: MOUSE_BUTTON_1
+  action: "touch"
+}

@@ -1,0 +1,382 @@
+-- SFX, beacons, music and ambient playback.
+-- Groups: ui, sfx, beacon, music, ambient + master. M toggles MUSIC VOLUME.
+
+local config = require("game.data.config")
+local audio_map = require("game.logic.audio_map")
+local settings = require("game.logic.settings")
+local user_settings = require("game.data.user_settings")
+
+local URL = {
+	ui_switch = "#ui_switch",
+	ui_confirm = "#ui_confirm",
+	pickup_heart = "#pickup_heart",
+	rock_hit = "#rock_hit",
+	ship_explode = "#ship_explode",
+	teleport = "#teleport",
+	beacon_a = "#beacon_a",
+	beacon_b = "#beacon_b",
+	beacon_ping = "#beacon_ping",
+	music_loop = "#music_loop",
+	sea_loop = "#sea_loop",
+	whirl_loop = "#whirl_loop",
+	current_loop = "#current_loop",
+	thunder = "#thunder",
+}
+
+local function is_html5()
+	local info = sys.get_sys_info()
+	return info and info.system_name == "HTML5"
+end
+
+local function apply_group_gains(self)
+	local g = settings.to_gains(settings.get(), {
+		ui = config.AUDIO_GAIN_UI or 0.85,
+		sfx = config.AUDIO_GAIN_SFX or 1.0,
+		beacon = config.AUDIO_GAIN_BEACON or 0.315,
+		music = config.AUDIO_GAIN_MUSIC or 0.35,
+		ambient = config.AUDIO_GAIN_AMBIENT or 0.5,
+	})
+	sound.set_group_gain("master", g.master)
+	sound.set_group_gain("ui", g.ui)
+	sound.set_group_gain("sfx", g.sfx)
+	sound.set_group_gain("beacon", g.beacon)
+	sound.set_group_gain("ambient", g.ambient)
+	sound.set_group_gain("music", g.music)
+	self.music_muted = (settings.get().music_volume or 0) <= 0
+end
+
+local function play_one(self, name, gain)
+	if not self.unlocked then
+		return
+	end
+	local url = URL[name]
+	if not url then
+		return
+	end
+	gain = gain or 1
+	sound.play(url, { gain = gain })
+end
+
+local function start_music(self)
+	if self.music_started or not self.unlocked then
+		return
+	end
+	self.music_started = true
+	sound.play(URL.music_loop, { gain = 1 })
+end
+
+local function start_beacons(self)
+	self.beacons_want = true
+	if config.BEACON_MODE == "ping" then
+		-- Ping mode: no looping tones, a short ping when the ship leaves the bright lane.
+		if self.ping_on_lane == nil then
+			self.ping_on_lane = true
+		end
+		return
+	end
+	if not self.unlocked then
+		return
+	end
+	if self.beacons_playing and not self.beacons_fading_out then
+		self.beacon_gain_target = 1
+		self.beacons_fading_out = false
+		return
+	end
+	if self.beacons_playing and self.beacons_fading_out then
+		self.beacons_fading_out = false
+		self.beacon_gain_target = 1
+		return
+	end
+	go.set(URL.beacon_a, "speed", 1)
+	go.set(URL.beacon_b, "speed", 1)
+	self.beacon_speed_b = 1
+	self.beacon_gain = 0
+	self.beacon_gain_target = 1
+	self.beacons_fading_out = false
+	self.beacons_playing = true
+	sound.play(URL.beacon_a, { gain = 0, speed = 1 })
+	sound.play(URL.beacon_b, { gain = 0, speed = 1 })
+end
+
+local function stop_beacons(self)
+	self.beacons_want = false
+	self.ping_on_lane = nil
+	if not self.beacons_playing then
+		return
+	end
+	self.beacons_fading_out = true
+	self.beacon_gain_target = 0
+end
+
+local function ensure_ambient_playing(self)
+	if self.ambient_playing or not self.unlocked then
+		return
+	end
+	self.ambient_playing = true
+	self.sea_gain = 0
+	self.whirl_gain = 0
+	self.current_gain = 0
+	self.whirl_target = 0
+	self.current_target = 0
+	sound.play(URL.sea_loop, { gain = 0 })
+	sound.play(URL.whirl_loop, { gain = 0 })
+	sound.play(URL.current_loop, { gain = 0 })
+end
+
+--- mode: "menu" (sea only), "run" (sea + whirl + current), "off" (fade everything out)
+local function set_ambient_mode(self, mode)
+	self.ambient_mode = mode or "off"
+	if mode == "off" then
+		self.ambient_fading_out = true
+		self.sea_target = 0
+		self.whirl_target = 0
+		self.current_target = 0
+		return
+	end
+	self.ambient_fading_out = false
+	ensure_ambient_playing(self)
+	local sea_base = config.SEA_LOOP_GAIN or 0.35
+	if mode == "menu" then
+		self.sea_target = sea_base
+		self.whirl_target = 0
+		self.current_target = 0
+	else
+		self.sea_target = sea_base
+		-- whirl/current z ambient_world
+	end
+end
+
+local function ensure_unlocked(self)
+	if self.unlocked then
+		return
+	end
+	self.unlocked = true
+	apply_group_gains(self)
+	start_music(self)
+	if self.beacons_want and not self.beacons_playing then
+		start_beacons(self)
+	end
+	if self.ambient_mode and self.ambient_mode ~= "off" then
+		ensure_ambient_playing(self)
+	end
+end
+
+local function fade_toward(cur, target, dt, fade_in, fade_out)
+	if fade_in <= 0 and target > cur then
+		return target
+	end
+	if fade_out <= 0 and target < cur then
+		return target
+	end
+	local fade_t = (target > cur) and fade_in or fade_out
+	if fade_t <= 0 then
+		return target
+	end
+	local step = dt / fade_t
+	if cur < target then
+		return math.min(target, cur + step)
+	elseif cur > target then
+		return math.max(target, cur - step)
+	end
+	return cur
+end
+
+function init(self)
+	self.unlocked = not is_html5()
+	self.music_started = false
+	self.music_muted = false
+	self.beacons_want = false
+	self.beacons_playing = false
+	self.beacons_fading_out = false
+	self.beacon_gain = 0
+	self.beacon_gain_target = 0
+	self.beacon_speed_b = 1
+	self.intensity = 1
+	self.rock_hit_t = -100
+	self.thunder_t = -100
+	self.thunder_pending = nil
+	self.time = 0
+	self.ambient_mode = "menu"
+	self.ambient_playing = false
+	self.ambient_fading_out = false
+	self.sea_gain = 0
+	self.sea_target = config.SEA_LOOP_GAIN or 0.35
+	self.whirl_gain = 0
+	self.whirl_target = 0
+	self.current_gain = 0
+	self.current_target = 0
+	user_settings.load()
+	apply_group_gains(self)
+	msg.post(".", "acquire_input_focus")
+	if self.unlocked then
+		start_music(self)
+		ensure_ambient_playing(self)
+	end
+end
+
+local function toggle_music_volume(self)
+	local s = settings.toggle_music_mute(settings.get())
+	settings.set(s)
+	user_settings.save(s)
+	apply_group_gains(self)
+	msg.post("hud#gui", "settings_changed", {})
+end
+
+function final(self)
+	sound.stop(URL.beacon_a)
+	sound.stop(URL.beacon_b)
+	sound.stop(URL.music_loop)
+	sound.stop(URL.sea_loop)
+	sound.stop(URL.whirl_loop)
+	sound.stop(URL.current_loop)
+	sound.stop(URL.thunder)
+end
+
+function update(self, dt)
+	self.time = self.time + dt
+	local fade_in = config.BEACON_FADE_IN or 0.5
+	local fade_out = config.BEACON_FADE_OUT or 0.45
+	local rate = config.BEACON_SMOOTH or 8
+
+	if self.thunder_pending and self.time >= self.thunder_pending.t then
+		local g = self.thunder_pending.gain or 1
+		self.thunder_pending = nil
+		self.thunder_t = self.time
+		play_one(self, "thunder", g)
+	end
+
+	if config.BEACON_MODE == "ping" and self.beacons_want and self.unlocked ~= false then
+		self.ping_cooldown = math.max(0, (self.ping_cooldown or 0) - dt)
+		local I = self.intensity or 1
+		if I >= (config.BEACON_PING_ON or 0.6) then
+			self.ping_on_lane = true
+		elseif I < (config.BEACON_PING_OFF or 0.35) and self.ping_on_lane then
+			self.ping_on_lane = false
+			if self.ping_cooldown <= 0 then
+				sound.play(URL.beacon_ping, { gain = 1 })
+				self.ping_cooldown = config.BEACON_PING_GAP or 1.2
+			end
+		end
+	end
+
+	if self.beacons_playing then
+		local target = self.beacon_gain_target or 0
+		self.beacon_gain = fade_toward(self.beacon_gain, target, dt, fade_in, fade_out)
+		local spd_target = audio_map.beacon_speed(self.intensity, {
+			beat_max_hz = config.BEACON_BEAT_MAX_HZ,
+			base_hz = config.BEACON_BASE_HZ,
+		})
+		self.beacon_speed_b = audio_map.smooth(self.beacon_speed_b, spd_target, dt, rate)
+		go.set(URL.beacon_b, "speed", self.beacon_speed_b)
+		sound.set_gain(URL.beacon_a, self.beacon_gain)
+		sound.set_gain(URL.beacon_b, self.beacon_gain)
+		if self.beacons_fading_out and self.beacon_gain <= 0.001 then
+			sound.stop(URL.beacon_a)
+			sound.stop(URL.beacon_b)
+			self.beacons_playing = false
+			self.beacons_fading_out = false
+			self.beacon_gain = 0
+		end
+	end
+
+	if self.ambient_playing then
+		if self.ambient_mode == "run" then
+			-- sea_target already set; whirl/current from ambient_world
+		elseif self.ambient_mode == "menu" then
+			self.sea_target = config.SEA_LOOP_GAIN or 0.35
+			self.whirl_target = 0
+			self.current_target = 0
+		end
+		self.sea_gain = fade_toward(self.sea_gain, self.sea_target or 0, dt, fade_in, fade_out)
+		self.whirl_gain = audio_map.smooth(self.whirl_gain, self.whirl_target or 0, dt, rate)
+		self.current_gain = audio_map.smooth(self.current_gain, self.current_target or 0, dt, rate)
+		sound.set_gain(URL.sea_loop, self.sea_gain)
+		sound.set_gain(URL.whirl_loop, self.whirl_gain)
+		sound.set_gain(URL.current_loop, self.current_gain)
+		if self.ambient_fading_out
+			and self.sea_gain <= 0.001
+			and self.whirl_gain <= 0.001
+			and self.current_gain <= 0.001
+		then
+			sound.stop(URL.sea_loop)
+			sound.stop(URL.whirl_loop)
+			sound.stop(URL.current_loop)
+			self.ambient_playing = false
+			self.ambient_fading_out = false
+			self.sea_gain, self.whirl_gain, self.current_gain = 0, 0, 0
+		end
+	end
+end
+
+function on_input(self, action_id, action)
+	if action and action.pressed then
+		ensure_unlocked(self)
+	end
+	if action_id == hash("music_mute") and action and action.pressed then
+		ensure_unlocked(self)
+		toggle_music_volume(self)
+		return true
+	end
+end
+
+function on_message(self, message_id, message, sender)
+	if message_id == hash("unlock") then
+		ensure_unlocked(self)
+	elseif message_id == hash("play") then
+		ensure_unlocked(self)
+		local name = message and message.name
+		if not name then
+			return
+		end
+		if name == "rock_hit" then
+			local gap = config.ROCK_HIT_MIN_GAP or 0.35
+			if self.time - self.rock_hit_t < gap then
+				return
+			end
+			if message.blocked then
+				return
+			end
+			self.rock_hit_t = self.time
+		end
+		play_one(self, name, message.gain or 1)
+	elseif message_id == hash("beacons_start") then
+		start_beacons(self)
+	elseif message_id == hash("beacons_stop") then
+		stop_beacons(self)
+	elseif message_id == hash("beacon_intensity") then
+		self.intensity = message and message.intensity or 1
+	elseif message_id == hash("ambient_menu") then
+		ensure_unlocked(self)
+		set_ambient_mode(self, "menu")
+	elseif message_id == hash("ambient_run") then
+		ensure_unlocked(self)
+		set_ambient_mode(self, "run")
+		self.sea_target = config.SEA_LOOP_GAIN or 0.35
+	elseif message_id == hash("ambient_stop") then
+		set_ambient_mode(self, "off")
+	elseif message_id == hash("ambient_world") then
+		if self.ambient_mode == "run" and not self.ambient_fading_out then
+			self.whirl_target = message and message.whirl or 0
+			self.current_target = message and message.current or 0
+		end
+	elseif message_id == hash("storm_flash") then
+		ensure_unlocked(self)
+		local gap = config.THUNDER_MIN_GAP or 3
+		if self.time - self.thunder_t < gap then
+			return
+		end
+		if self.thunder_pending then
+			return
+		end
+		local dmin = config.THUNDER_DELAY_MIN or 0.2
+		local dmax = config.THUNDER_DELAY_MAX or 0.8
+		local delay = dmin + math.random() * (dmax - dmin)
+		local gain = message and message.gain or 1
+		self.thunder_pending = { t = self.time + delay, gain = gain }
+	elseif message_id == hash("music_mute_toggle") then
+		ensure_unlocked(self)
+		toggle_music_volume(self)
+	elseif message_id == hash("settings_apply") then
+		apply_group_gains(self)
+	end
+end

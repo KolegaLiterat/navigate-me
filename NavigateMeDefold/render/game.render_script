@@ -1,0 +1,239 @@
+-- Letterbox 16:9 (game.project): nothing from the world outside the design viewport.
+-- Bazowane na builtins/render/default.render_script (Defold).
+
+local MSG_CLEAR_COLOR = hash("clear_color")
+local MSG_WINDOW_RESIZED = hash("window_resized")
+local MSG_SET_VIEW_PROJ = hash("set_view_projection")
+local MSG_SET_CAMERA_PROJ = hash("use_camera_projection")
+local MSG_USE_STRETCH_PROJ = hash("use_stretch_projection")
+local MSG_USE_FIXED_PROJ = hash("use_fixed_projection")
+local MSG_USE_FIXED_FIT_PROJ = hash("use_fixed_fit_projection")
+
+local DEFAULT_NEAR = -1
+local DEFAULT_FAR = 1
+local DEFAULT_ZOOM = 1
+
+local function get_fixed_projection(camera, state)
+	camera.zoom = camera.zoom or DEFAULT_ZOOM
+	local projected_width = state.window_width / camera.zoom
+	local projected_height = state.window_height / camera.zoom
+	local left = -(projected_width - state.width) / 2
+	local bottom = -(projected_height - state.height) / 2
+	local right = left + projected_width
+	local top = bottom + projected_height
+	return vmath.matrix4_orthographic(left, right, bottom, top, camera.near, camera.far)
+end
+
+local function get_fixed_fit_projection(camera, state)
+	camera.zoom = math.min(state.window_width / state.width, state.window_height / state.height)
+	return get_fixed_projection(camera, state)
+end
+
+-- World in game units (display/zoom4 = 480×270). No AUTO_FIT camera.
+local function get_world_projection(camera, state)
+	local ww = state.width / 4
+	local wh = state.height / 4
+	return vmath.matrix4_orthographic(0, ww, 0, wh, camera.near, camera.far)
+end
+
+-- GUI: window coordinates + ADJUST_FIT (like default); letterbox viewport clips the bars.
+local function get_gui_projection(camera, state)
+	return vmath.matrix4_orthographic(0, state.window_width, 0, state.window_height, camera.near, camera.far)
+end
+
+local function get_stretch_projection(camera, state)
+	return get_world_projection(camera, state)
+end
+
+local function letterbox_viewport(state)
+	local ww, wh = state.window_width, state.window_height
+	local aspect = state.width / state.height
+	local vw, vh = ww, wh
+	if ww / wh > aspect then
+		vw = wh * aspect
+	else
+		vh = ww / aspect
+	end
+	local vx = math.floor((ww - vw) * 0.5 + 0.5)
+	local vy = math.floor((wh - vh) * 0.5 + 0.5)
+	return vx, vy, math.floor(vw + 0.5), math.floor(vh + 0.5)
+end
+
+local function update_clear_color(state, color)
+	if color then
+		state.clear_buffers[graphics.BUFFER_TYPE_COLOR0_BIT] = color
+	end
+end
+
+local function update_camera(camera, state)
+	if camera.projection_fn then
+		camera.proj = camera.projection_fn(camera, state)
+		camera.options.frustum = camera.proj * camera.view
+	end
+end
+
+local function update_state(state)
+	state.window_width = render.get_window_width()
+	state.window_height = render.get_window_height()
+	state.valid = state.window_width > 0 and state.window_height > 0
+	if not state.valid then
+		return false
+	end
+	if state.window_width == state.prev_window_width and state.window_height == state.prev_window_height then
+		return true
+	end
+	state.prev_window_width = state.window_width
+	state.prev_window_height = state.window_height
+	state.width = render.get_width()
+	state.height = render.get_height()
+	for _, camera in pairs(state.cameras) do
+		update_camera(camera, state)
+	end
+	return true
+end
+
+local function init_camera(camera, projection_fn, near, far, zoom)
+	camera.view = vmath.matrix4()
+	camera.near = near == nil and DEFAULT_NEAR or near
+	camera.far = far == nil and DEFAULT_FAR or far
+	camera.zoom = zoom == nil and DEFAULT_ZOOM or zoom
+	camera.projection_fn = projection_fn
+end
+
+local function create_predicates(...)
+	local arg = {...}
+	local predicates = {}
+	for _, predicate_name in pairs(arg) do
+		predicates[predicate_name] = render.predicate({predicate_name})
+	end
+	return predicates
+end
+
+local function create_camera(state, name, is_main_camera)
+	local camera = {}
+	camera.options = {}
+	state.cameras[name] = camera
+	if is_main_camera then
+		state.main_camera = camera
+	end
+	return camera
+end
+
+local function create_state()
+	local state = {}
+	-- Letterbox bars use the dark fogged-land color so they blend with the map edge.
+	local color = vmath.vector4(20 / 255, 34 / 255, 28 / 255, 1)
+	state.clear_buffers = {
+		[graphics.BUFFER_TYPE_COLOR0_BIT] = color,
+		[graphics.BUFFER_TYPE_DEPTH_BIT] = 1,
+		[graphics.BUFFER_TYPE_STENCIL_BIT] = 0
+	}
+	state.cameras = {}
+	return state
+end
+
+-- World in game px (480×270): the collection camera has zoom 4 vs display —
+-- here without a camera component: stretch the design display (1920×1080) and objects at camera scale.
+-- Keep the collection camera, but force a letterbox viewport + design stretch projection
+-- instead of AUTO_FIT (which shows content outside 16:9).
+
+local function set_camera_world(state)
+	-- Do not use camera components (AUTO_FIT shows outside the frame).
+	local camera_world = state.cameras.camera_world
+	render.set_view(camera_world.view)
+	render.set_projection(camera_world.proj)
+	return camera_world.options
+end
+
+local function reset_camera_world(state)
+	-- no-op (no camera-component bind)
+end
+
+function init(self)
+	self.predicates = create_predicates("tile", "gui", "particle", "model", "debug_text")
+	local state = create_state()
+	self.state = state
+	local camera_world = create_camera(state, "camera_world", true)
+	-- Stretch the 480×270 world into the 16:9 letterbox.
+	init_camera(camera_world, get_world_projection)
+	local camera_gui = create_camera(state, "camera_gui")
+	init_camera(camera_gui, get_gui_projection)
+	create_camera(state, "camera_component")
+	update_state(state)
+end
+
+function update(self)
+	local state = self.state
+	if not state.valid then
+		if not update_state(state) then
+			return
+		end
+	end
+
+	local predicates = self.predicates
+	render.set_depth_mask(true)
+	render.set_stencil_mask(0xff)
+	-- Clear the whole window (black bars), then draw only inside the letterbox.
+	render.set_viewport(0, 0, state.window_width, state.window_height)
+	render.clear(state.clear_buffers)
+
+	local vx, vy, vw, vh = letterbox_viewport(state)
+	render.set_viewport(vx, vy, vw, vh)
+
+	local draw_options_world = set_camera_world(state)
+
+	render.set_blend_func(graphics.BLEND_FACTOR_SRC_ALPHA, graphics.BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+	render.enable_state(graphics.STATE_DEPTH_TEST)
+
+	render.enable_state(graphics.STATE_CULL_FACE)
+	render.draw(predicates.model, draw_options_world)
+	render.set_depth_mask(false)
+	render.disable_state(graphics.STATE_CULL_FACE)
+
+	render.enable_state(graphics.STATE_BLEND)
+	render.draw(predicates.tile, draw_options_world)
+	render.draw(predicates.particle, draw_options_world)
+	render.disable_state(graphics.STATE_DEPTH_TEST)
+
+	render.draw_debug3d()
+
+	reset_camera_world(state)
+
+	local camera_gui = state.cameras.camera_gui
+	render.set_view(camera_gui.view)
+	render.set_projection(camera_gui.proj)
+
+	render.enable_state(graphics.STATE_STENCIL_TEST)
+	-- No frustum: GUI layout is in design px, not in world-camera space.
+	render.draw(predicates.gui)
+	render.draw(predicates.debug_text)
+	render.disable_state(graphics.STATE_STENCIL_TEST)
+	render.disable_state(graphics.STATE_BLEND)
+end
+
+function on_message(self, message_id, message)
+	local state = self.state
+	local camera = state.main_camera
+
+	if message_id == MSG_CLEAR_COLOR then
+		update_clear_color(state, message.color)
+	elseif message_id == MSG_WINDOW_RESIZED then
+		update_state(state)
+	elseif message_id == MSG_SET_VIEW_PROJ then
+		camera.view = message.view
+		self.camera_projection = message.projection or vmath.matrix4()
+		update_camera(camera, state)
+	elseif message_id == MSG_SET_CAMERA_PROJ then
+		camera.projection_fn = function() return self.camera_projection end
+	elseif message_id == MSG_USE_STRETCH_PROJ then
+		init_camera(camera, get_stretch_projection, message.near, message.far)
+		update_camera(camera, state)
+	elseif message_id == MSG_USE_FIXED_PROJ then
+		init_camera(camera, get_fixed_projection, message.near, message.far, message.zoom)
+		update_camera(camera, state)
+	elseif message_id == MSG_USE_FIXED_FIT_PROJ then
+		-- Ignore fixed-fit — letterbox + stretch keep 16:9.
+		init_camera(camera, get_stretch_projection, message.near, message.far)
+		update_camera(camera, state)
+	end
+end

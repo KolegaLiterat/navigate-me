@@ -1,0 +1,535 @@
+-- Owns phase, watch segments, ship and rock views, the water shader and the HUD.
+-- Thin conductor: init/update/on_input/on_message delegate to game/view and game/client modules.
+
+local config = require("game.data.config")
+local savegame = require("game.data.savegame")
+local user_settings = require("game.data.user_settings")
+local level_logic = require("game.logic.level")
+local run_logic = require("game.logic.run")
+local wave = require("game.logic.wave")
+local audio_map = require("game.logic.audio_map")
+
+local S = require("game.view.shared")
+local audio = require("game.view.audio")
+local shader = require("game.view.shader")
+local hazards_view = require("game.view.hazards")
+local ship_fx = require("game.view.ship_fx")
+local explode = require("game.view.explode")
+local map_view = require("game.view.map")
+local world = require("game.view.world")
+local screens = require("game.client.screens")
+local debug_col = require("game.client.debug_col")
+local input = require("game.client.input")
+local perf = require("game.view.perf")
+
+-- Break require cycles between screens / world / map.
+screens.bind_world(world)
+world.bind_screens(screens)
+if map_view.bind_screens then
+	map_view.bind_screens(screens)
+end
+
+go.property("water_material", resource.material("/materials/interference.material"))
+go.property("fog_material", resource.material("/materials/fog.material"))
+go.property("lights_material", resource.material("/materials/lights.material"))
+
+local function note_phase_input(self)
+	if self.run then
+		run_logic.note_phase_input(self.run)
+	end
+end
+
+function init(self)
+	msg.post(".", "acquire_input_focus")
+	-- Letterbox lives in render/game.render_script: no AUTO_FIT camera (that draws outside 16:9).
+	msg.post("#camera", "release_camera_focus")
+
+	user_settings.load()
+	user_settings.apply_display()
+
+	go.set(S.WATER_TILEMAP, "material", self.water_material)
+	go.set(S.FOG_SPRITE, "material", self.fog_material)
+	go.set(S.LIGHTS_TILEMAP, "material", self.lights_material)
+	go.set(S.LIGHTS_TILEMAP, "tint", vmath.vector4(1, 1, 1, 1))
+	self._lights_material_applied = true
+
+	self.phase = 0
+	self.time = 0
+	self.hold_up = false
+	self.hold_down = false
+	self.ship_go = nil
+	self.saved_go = nil
+	self.wreck_gos = {}
+	self.wreck_data = {}
+	self.rock_gos = {}
+	self.rock_data = {}
+	self.pickup_gos = {}
+	self.path_gos = {}
+	self.whirl_gos = {}
+	self.whirl_data = {}
+	self.particle_gos = {}
+	self.particles = {}
+	self.zone_flow = {}
+	self.storm_go = nil
+	self.storm_rain_gos = {}
+	self.storm_rain = {}
+	self.map_gos = {}
+	self.level_index = 1
+	self.run = nil
+
+	S.apply_night_tint()
+	S.start_mast_lights()
+	local boot = require("game.data.boot_level")
+	self.boot = boot
+	self.ui_mode = "menu"
+	-- Debug: SEGMENT / SHOW_MAP / RUN_OVER / SKIP_MENU / HP skip the menu.
+	-- START_FROM_MENU: always go through the menu (even with SEED / AUTO_SEGMENTS).
+	local skip_menu = boot.SKIP_MENU or boot.SEGMENT or boot.SHOW_MAP
+		or boot.RUN_OVER or boot.SEED or boot.MARK_MEMORY or boot.MAP_SCROLL_TEST
+		or boot.HP or boot.FORCE_HIT or boot.HP_LINEUP
+	if boot.START_FROM_MENU then
+		skip_menu = false
+	end
+	if skip_menu then
+		local seed = boot.SEED or ((os.time() % 90000) + 1000)
+		self.ui_mode = "play"
+		screens.start_watch(self, seed, {
+			segment = boot.SEGMENT or 1,
+			entry_y = boot.ENTRY_Y or 135,
+			phase = boot.PHASE,
+			show_map = boot.SHOW_MAP,
+			run_over = boot.RUN_OVER,
+			segments = boot.SEGMENTS or boot.SEGMENT,
+			map_scroll = boot.MAP_SCROLL,
+			mark_memory = boot.MARK_MEMORY,
+			finds = boot.FINDS or 0,
+			hp = boot.HP,
+			hp_lineup = boot.HP_LINEUP == true,
+			shift_used = boot.SHIFT_USED,
+			new_best = boot.NEW_BEST,
+		})
+	else
+		-- Menu: blurred frame of segment 1 (low res, then upscaled) plus the GUI.
+		local seed = (os.time() % 90000) + 1000
+		screens.start_watch(self, seed, { segment = 1 })
+		self.ui_mode = "menu"
+		if self.run then
+			self.run.status = "menu"
+		end
+		audio.post("beacons_stop")
+		audio.post("ambient_menu")
+		world.clear_visuals(self)
+		map_view.show_menu_backdrop(self)
+		screens.push_ui_menu(self)
+	end
+	-- NOFOG is for shots only (boot.NOFOG).
+end
+
+function final(self)
+	map_view.clear_map_overlay(self)
+	world.clear_visuals(self)
+	msg.post(".", "release_input_focus")
+end
+
+
+function update(self, dt)
+	-- Shots: boot.HIDE_HUD hides the whole GUI (store screenshots).
+	if self.boot and self.boot.HIDE_HUD and not self._hud_hidden then
+		self._hud_hidden = true
+		msg.post("hud#gui", "disable")
+	end
+	self.time = self.time + dt
+	perf.begin_frame(self)
+
+	local lv = S.active_level(self)
+
+	local st = self.run and self.run.status
+	local logic_paused = st == "map" or st == "run_over" or st == "menu"
+		or st == "brief" or st == "pause" or st == "tutorial_done"
+	local dphase = 0
+	if not logic_paused then
+		if self.hold_up then
+			-- No Shift key: forward is as fast as the old Shift rate (the bot assumes PHASE_SPEED_FAST).
+			dphase = dphase + config.PHASE_SPEED_FAST
+		end
+		if self.hold_down then
+			dphase = dphase - config.PHASE_SPEED
+		end
+	end
+	if dphase ~= 0 then
+		self.phase = S.wrap_phase(self.phase + dphase * dt)
+		note_phase_input(self)
+		msg.post("hud#gui", "phase_changed", { phase = self.phase })
+	end
+
+	if self.ui_mode == "menu" or (self.run and self.run.status == "menu") then
+		-- Debug: the same path as Enter → ui_action (MENU_ITEM or START).
+		local menu_auto_at = (self.boot and tonumber(self.boot.MENU_AUTO_AT)) or 1.0
+		if self.boot and self.boot.START_FROM_MENU and not self._start_from_menu_done and self.time >= menu_auto_at then
+			self._start_from_menu_done = true
+			local item = self.boot.MENU_ITEM or "START"
+			msg.post(".", "ui_action", { action = "menu", item = item })
+		end
+		shader.push_shader(self, 0, false)
+		screens.push_ui_menu(self)
+		perf.end_frame(self, "menu")
+		return
+	end
+
+	-- After START from the menu: optionally skip n gates (as if they were sailed).
+	if self.run and self.run.status == "playing" and self.boot and self.boot.AUTO_SEGMENTS
+		and self._from_menu_start and not self._auto_segments_done then
+		local n = tonumber(self.boot.AUTO_SEGMENTS) or 0
+		for _ = 1, n do
+			run_logic.pass_gate(self.run)
+		end
+		world.reload_watch_visuals(self)
+		self._auto_segments_done = true
+		print(string.format("AUTO_SEGMENTS=%d → segment %d", n, self.run.segment_n or 1))
+		screens.push_hud(self)
+	end
+
+	-- Debug: open the map and scroll through on_input (the same path as the engine).
+	if self.run and self.run.status == "playing" and self.boot and self.boot.MAP_SCROLL_INPUT_TEST
+		and self._from_menu_start and (not self.boot.AUTO_SEGMENTS or self._auto_segments_done)
+		and not self._map_scroll_input_tested and self.time >= 1.35 then
+		self._map_scroll_input_tested = true
+		local fake = { pressed = true, value = 1 }
+		on_input(self, hash("map_toggle"), fake)
+		local before = self.run.map_scroll or 0
+		print(string.format("MAP_SCROLL_INPUT_TEST before scroll=%.1f status=%s", before, tostring(self.run.status)))
+		on_input(self, hash("map_scroll_down"), fake)
+		on_input(self, hash("phase_wheel_down"), { pressed = false, value = 1 })
+		local after = self.run.map_scroll or 0
+		print(string.format("MAP_SCROLL_INPUT_TEST after scroll=%.1f dx=%.1f", after, after - before))
+		if after <= before then
+			print("ERROR MAP_SCROLL_INPUT_TEST scroll did not increase")
+		end
+	end
+
+	if self.run then
+		if self.run.status == "brief" then
+			if self.boot and self.boot.TUTORIAL_FINISH and not self._tut_finish_done and self._from_menu_start then
+				self._tut_finish_done = true
+				run_logic.pass_gate(self.run)
+			end
+			run_logic.update(self.run, dt, self.phase)
+			shader.push_shader(self, 0, false)
+			screens.push_brief_ui(self)
+			perf.end_frame(self, "brief")
+			return
+		end
+		if self.run.status == "pause" or self.run.status == "tutorial_done" then
+			shader.push_shader(self, 0, false)
+			perf.end_frame(self, self.run.status)
+			return
+		end
+		-- Shot: force a hit after the start (boot.FORCE_HIT = seconds).
+		if self.boot and self.boot.FORCE_HIT and not self._force_hit_done
+			and self.run.status == "playing" and self.time >= (tonumber(self.boot.FORCE_HIT) or 1.2)
+		then
+			self._force_hit_done = true
+			local ship = self.run.level and self.run.level.ship
+			if ship then
+				-- Drop the boot guard (otherwise apply_hit ignores the hit).
+				if self.run.hull then
+					self.run.hull.invuln = 0
+				end
+				ship.invuln = 0
+				local evs = run_logic.debug_hit(self.run, "rock")
+				if self.run.hull then
+					ship_fx.sync_ship_damage(self, self.run.hull.hp)
+				end
+				-- debug_hit outside update: play the SFX now (events are cleared on the next update).
+				if evs then
+					for ei = 1, #evs do
+						local ev = evs[ei]
+						if ev.type == "hit" then
+							audio.play("rock_hit")
+						elseif ev.type == "tow" then
+							audio.play("teleport")
+						end
+					end
+				end
+				if self.run.explode and not self.explode_fx then
+					explode.start_ship_explode(self, self.run.explode.x or ship.x, self.run.explode.y or ship.y)
+				end
+			end
+		end
+		-- Debug: force a heart pickup (boot.FORCE_PICKUP = seconds from the run start).
+		if self.boot and self.boot.FORCE_PICKUP and not self._force_pickup_done
+			and self.run.status == "playing" and self.time >= (tonumber(self.boot.FORCE_PICKUP) or 2.0)
+		then
+			self._force_pickup_done = true
+			local ship = self.run.level and self.run.level.ship
+			local def = self.run.level and self.run.level.def
+			local px = (def and def.pickup and def.pickup.x) or (ship and ship.x) or 80
+			local py = (def and def.pickup and def.pickup.y) or (ship and ship.y) or 135
+			if run_logic.collect_pickup_at(self.run, px, py) then
+				audio.play("pickup_heart")
+				for pi = 1, #(self.pickup_gos or {}) do
+					go.delete(self.pickup_gos[pi])
+				end
+				self.pickup_gos = {}
+				if self.run.hull then
+					ship_fx.sync_ship_damage(self, self.run.hull.hp)
+				end
+			end
+		end
+		-- Force a land touch → rewind → rock_hit (invulnerability stays on).
+		if self.boot and self.boot.FORCE_LAND and not self._force_land_done
+			and self.run.status == "playing" and self.time >= (tonumber(self.boot.FORCE_LAND) or 1.5)
+		then
+			self._force_land_done = true
+			local ship = self.run.level and self.run.level.ship
+			if ship then
+				if self.run.hull then
+					self.run.hull.invuln = math.max(self.run.hull.invuln or 0, 1.0)
+				end
+				ship.invuln = math.max(ship.invuln or 0, 1.0)
+				-- Off the water (START_Y_MIN≈48) → a land event on the next frame.
+				ship.y = 18
+				ship.state = "sail"
+			end
+		end
+		if self.run.status == "map" or self.run.status == "run_over" then
+			if not self._map_built then
+				world.clear_visuals(self)
+				ship_fx.clear_path_dots(self)
+				map_view.rebuild_map_overlay(self)
+				self._map_built = true
+			end
+			map_view.push_map_banner(self)
+			shader.push_shader(self, 0, false)
+			perf.end_frame(self, self.run.status)
+			return
+		end
+		if self._map_built then
+			self._map_built = false
+		end
+		local prev_n = self.run.segment_n
+		local prev_ship = self.run.ship_index
+		local events = run_logic.update(self.run, dt, self.phase)
+		perf.mark(self, "run")
+		local need_reload = false
+		for i = 1, #events do
+			local e = events[i]
+			if e.type == "segment" or e.type == "tow" then
+				need_reload = true
+				if e.type == "tow" then
+					audio.play("teleport")
+				end
+			elseif e.type == "pickup" then
+				-- Short effect: delete the pickup sprite; the HUD refreshes finds/HP.
+				audio.play("pickup_heart")
+				for pi = 1, #(self.pickup_gos or {}) do
+					go.delete(self.pickup_gos[pi])
+				end
+				self.pickup_gos = {}
+			elseif e.type == "land_rewind" then
+				-- Solid land → rewind (even while invulnerable).
+				audio.play("rock_hit")
+			elseif e.type == "hit" then
+				-- Miganie / pasek HP — ship_fx.update_ship_visual + screens.push_hud.
+				local cause = e.cause
+				if cause == "rock" or cause == nil then
+					audio.play("rock_hit")
+				elseif cause == "land" then
+					-- land_rewind fires on the same frame; ROCK_HIT_MIN_GAP blocks a double.
+					audio.play("rock_hit")
+				end
+				if self.run and self.run.hull then
+					ship_fx.sync_ship_damage(self, self.run.hull.hp)
+				end
+			elseif e.type == "storm_flash" then
+				local ship = self.run.level and self.run.level.ship
+				local sx = (ship and ship.x) or 0
+				local sy = (ship and ship.y) or 0
+				local cx, cy = e.x or 0, e.y or 0
+				local dx, dy = sx - cx, sy - cy
+				local dist = math.sqrt(dx * dx + dy * dy)
+				local g = audio_map.thunder_gain(dist, e.r or config.STORM_R, {
+					min_gain = config.THUNDER_GAIN_MIN,
+					far_mult = config.AMBIENT_FAR_MULT,
+				})
+				audio.post("storm_flash", { gain = g })
+			elseif e.type == "sink" or e.type == "wreck" then
+				ship_fx.clear_path_dots(self)
+				local lv_s = S.active_level(self)
+				local sh = lv_s and lv_s.ship
+				local sx = e.x or (self.run.explode and self.run.explode.x) or (sh and sh.x) or 0
+				local sy = e.y or (self.run.explode and self.run.explode.y) or (sh and sh.y) or 0
+				explode.start_ship_explode(self, sx, sy)
+			elseif e.type == "run_over" then
+				ship_fx.clear_path_dots(self)
+				explode.clear_explode_visuals(self)
+				audio.post("beacons_stop")
+				audio.post("ambient_stop")
+				self.run.status = "run_over"
+				self._best_checked = false
+				screens.maybe_save_best(self)
+				self._best_checked = true
+				map_view.rebuild_map_overlay(self)
+			elseif e.type == "spawn" or e.type == "hazards_changed" then
+				need_reload = true
+			end
+		end
+		if self.run.segment_n ~= prev_n or self.run.ship_index ~= prev_ship then
+			need_reload = true
+		end
+		-- A tutorial card (or any non-playing screen) can open in the same frame as the
+		-- segment change; keep the reload pending until play resumes.
+		if need_reload then
+			self._reload_pending = true
+		end
+		-- Also catch level swaps that happen outside this loop (tutorial brief, lesson restart):
+		-- the drawn level must always be the one the logic runs.
+		if self.run.status == "playing" and self.run.level ~= self._visual_level then
+			self._reload_pending = true
+		end
+		if self._reload_pending and self.run.status == "playing" then
+			self._reload_pending = false
+			world.reload_watch_visuals(self)
+		end
+
+		hazards_view.update_current_particles(self, dt)
+		hazards_view.update_storm_visuals(self, dt)
+		perf.mark(self, "storm")
+		lv = S.active_level(self)
+		local ship = lv and lv.ship
+		local band_on = ship and ship.state == "sail"
+		local band = 0
+		if band_on then
+			local em = level_logic.emitters_from_phase(self.phase, S.active_def(self))
+			band = wave.band_index(ship.x, ship.y, em, config.WAVE_K)
+			local I = wave.intensity(ship.x, ship.y, em, config.WAVE_K)
+			audio.post("beacon_intensity", { intensity = I })
+			local def = S.active_def(self)
+			local far = config.AMBIENT_FAR_MULT or 2.5
+			local wgain = audio_map.nearest_whirl_gain(ship.x, ship.y, def and def.whirlpools, {
+				whirl_r = config.WHIRL_R,
+				far_mult = far,
+			})
+			local cgain = audio_map.nearest_current_gain(ship.x, ship.y, def and def.currents, {
+				far_mult = far,
+			})
+			audio.post("ambient_world", { whirl = wgain, current = cgain })
+			ship_fx.update_path_dots(self, ship)
+			perf.mark(self, "path")
+		else
+			ship_fx.clear_path_dots(self)
+			perf.mark(self, "path")
+		end
+		shader.push_shader(self, band, band_on)
+		perf.mark(self, "shader")
+		-- Explosion when sink arrived from FORCE_HIT / outside the event loop.
+		if self.run.explode and not self.explode_fx then
+			local ex = self.run.explode
+			explode.start_ship_explode(self, ex.x or (ship and ship.x) or 0, ex.y or (ship and ship.y) or 0)
+		end
+		explode.update_explode_visuals(self, dt)
+		ship_fx.update_ship_visual(self, ship, dt)
+		if self.boot and self.boot.SHOW_COLLISION and self._col_ship_pending then
+			self._col_acc = (self._col_acc or 0) + dt
+			-- Once after the start (not every frame — a full mask would stall dt).
+			if self._col_acc >= 0.35 then
+				self._col_ship_pending = false
+				debug_col.refresh_collision_overlay(self, true)
+			end
+		end
+		if self.run.status == "brief" then
+			audio.duck_world()
+			screens.push_brief_ui(self)
+		else
+			screens.push_hud(self)
+		end
+		perf.mark(self, "hud")
+		local tag = "play"
+		if self.run.gen_job then
+			tag = "gen"
+		elseif self.run.level and self.run.level.def and self.run.level.def.storm then
+			tag = "storm"
+		elseif self.run.level and self.run.level.def and self.run.level.def.whirlpools
+			and #(self.run.level.def.whirlpools) > 0 then
+			tag = "whirl"
+		end
+		perf.end_frame(self, tag)
+		return
+	end
+
+	-- Old levels are gone — only the watch (self.run).
+	shader.push_shader(self, 0, false)
+	perf.end_frame(self, "idle")
+end
+
+function on_input(self, action_id, action)
+	return input.handle(self, action_id, action)
+end
+
+function on_message(self, message_id, message, sender)
+	if message_id == hash("ui_action") then
+		local act = message.action
+		local item = message.item
+		if act == "menu" then
+			audio.play("ui_confirm")
+			if item == "START" then
+				-- clear restores WATER/LAND/LIGHTS; screens.start_watch begins a run (status playing → fog on).
+				map_view.clear_menu_backdrop(self)
+				local boot = self.boot or {}
+				local seed = boot.SEED or ((os.time() % 100000) + 1)
+				screens.start_watch(self, seed, {
+					hp = boot.HP,
+					finds = boot.FINDS or 0,
+					shift_used = boot.SHIFT_USED == true,
+					phase = boot.PHASE,
+				})
+				self._from_menu_start = true
+			elseif item == "TUTORIAL" then
+				map_view.clear_menu_backdrop(self)
+				local boot = self.boot or {}
+				local seed = boot.SEED or ((os.time() % 100000) + 1)
+				self._tut_finish_done = false
+				screens.start_watch(self, seed, {
+					tutorial = true,
+					tutorial_lesson = boot.TUTORIAL_LESSON or 1,
+					phase = boot.PHASE,
+				})
+				self._from_menu_start = true
+			elseif item == "BEST RUN" then
+				map_view.clear_menu_backdrop(self)
+				screens.show_best_run(self)
+				audio.post("beacons_stop")
+				audio.post("ambient_stop")
+			elseif item == "SETTINGS" then
+				msg.post("hud#gui", "open_settings", {})
+			elseif item == "CREDITS" then
+				msg.post("hud#gui", "open_credits", {})
+			elseif item == "EXIT" then
+				sys.exit(0)
+			end
+		elseif act == "pause" then
+			audio.play("ui_confirm")
+			if item == "RESUME" then
+				if self.run and run_logic.resume(self.run) then
+					audio.restore_world()
+					screens.push_hud(self)
+				end
+			elseif item == "QUIT" then
+				screens.go_to_menu(self)
+			end
+		elseif act == "run_over" then
+			audio.play("ui_confirm")
+			if item == "MENU" then
+				self._from_best_menu = false
+				screens.go_to_menu(self)
+			elseif item == "SAVE MAP" then
+				map_view.save_map_snapshot(self)
+			elseif item == "AGAIN" then
+				self._from_best_menu = false
+				map_view.clear_menu_backdrop(self)
+				local seed = (self.boot and self.boot.SEED) or ((os.time() % 100000) + 1)
+				screens.start_watch(self, seed, {})
+			end
+		end
+	end
+end

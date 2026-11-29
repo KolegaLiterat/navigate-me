@@ -1,0 +1,8 @@
+NavigateMeDefold/build/
+NavigateMeDefold/.internal/
+tools/out/
+.DS_Store
+tools/bob.jar
+__pycache__/
+tools/defold-doc/
+NavigateMeDefold/tools/out/

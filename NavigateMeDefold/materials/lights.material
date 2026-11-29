@@ -1,0 +1,103 @@
+name: "lights"
+# The default.render predicate is "tile".
+tags: "tile"
+vertex_program: "/materials/lights.vp"
+fragment_program: "/materials/lights.fp"
+vertex_space: VERTEX_SPACE_WORLD
+vertex_constants {
+  name: "view_proj"
+  type: CONSTANT_TYPE_VIEWPROJ
+}
+fragment_constants {
+  name: "params"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0.0
+    y: 2.8
+    z: 0.14
+    w: 0.0
+  }
+}
+fragment_constants {
+  name: "fog_glow"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0.78
+    y: 0.42
+    z: 0.08
+    w: 12.0
+  }
+}
+fragment_constants {
+  name: "fog_rect"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0.0
+    y: -1.0
+    z: 0.0
+    w: 0.0
+  }
+}
+fragment_constants {
+  name: "fog_params"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0.0
+    y: 1.0
+    z: 0.0
+    w: 40.0
+  }
+}
+fragment_constants {
+  name: "fog_ship"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    w: 0.0
+  }
+}
+fragment_constants {
+  name: "fog_p0"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "fog_p1"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "fog_p2"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "fog_p3"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "fog_p4"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "fog_p5"
+  type: CONSTANT_TYPE_USER
+}
+fragment_constants {
+  name: "tint"
+  type: CONSTANT_TYPE_USER
+  value {
+    x: 1.0
+    y: 1.0
+    z: 1.0
+    w: 1.0
+  }
+}
+samplers {
+  name: "texture_sampler"
+  wrap_u: WRAP_MODE_CLAMP_TO_EDGE
+  wrap_v: WRAP_MODE_CLAMP_TO_EDGE
+  filter_min: FILTER_MODE_MIN_NEAREST
+  filter_mag: FILTER_MODE_MAG_NEAREST
+  max_anisotropy: 1.0
+}
+max_page_count: 0

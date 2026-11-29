@@ -1,0 +1,249 @@
+name: "main"
+scale_along_z: 0
+embedded_instances {
+  id: "game"
+  data: "components {\n"
+  "  id: \"script\"\n"
+  "  component: \"/game/main.script\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"camera\"\n"
+  "  type: \"camera\"\n"
+  "  data: \"aspect_ratio: 1.777778\\n"
+  "fov: 0.7854\\n"
+  "near_z: -10.0\\n"
+  "far_z: 10.0\\n"
+  "auto_aspect_ratio: 1\\n"
+  "orthographic_projection: 1\\n"
+  "orthographic_zoom: 4.0\\n"
+  "orthographic_mode: ORTHO_MODE_AUTO_FIT\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"ship_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/ship.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"rock_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/rock.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"path_dot_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/path_dot.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"whirl_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/whirl.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"streak_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/current_streak.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"storm_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/storm.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"vfx_bit_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/vfx_bit.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  "embedded_components {\n"
+  "  id: \"vfx_flash_factory\"\n"
+  "  type: \"factory\"\n"
+  "  data: \"prototype: \\\"/game/vfx_flash.go\\\"\\n"
+  "load_dynamically: 0\\n"
+  "dynamic_prototype: 0\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 240.0
+    y: 135.0
+    z: 0.0
+  }
+}
+embedded_instances {
+  id: "water"
+  data: "components {\n"
+  "  id: \"tilemap\"\n"
+  "  component: \"/assets/water.tilemap\"\n"
+  "}\n"
+  ""
+  position {
+    x: 0.0
+    y: 0.0
+    z: -0.1
+  }
+}
+embedded_instances {
+  id: "land"
+  data: "components {\n"
+  "  id: \"tilemap\"\n"
+  "  component: \"/assets/land.tilemap\"\n"
+  "}\n"
+  ""
+  position {
+    x: 0.0
+    y: 0.0
+    z: 0.0
+  }
+}
+embedded_instances {
+  id: "lights"
+  data: "components {\n"
+  "  id: \"tilemap\"\n"
+  "  component: \"/assets/lights.tilemap\"\n"
+  "}\n"
+  ""
+  position {
+    x: 0.0
+    y: 0.0
+    z: 0.32
+  }
+}
+embedded_instances {
+  id: "fog"
+  data: "embedded_components {\n"
+  "  id: \"sprite\"\n"
+  "  type: \"sprite\"\n"
+  "  data: \"default_animation: \\\"white\\\"\\n"
+  "material: \\\"/materials/fog.material\\\"\\n"
+  "blend_mode: BLEND_MODE_ALPHA\\n"
+  "size {\\n"
+  "  x: 480.0\\n"
+  "  y: 270.0\\n"
+  "}\\n"
+  "size_mode: SIZE_MODE_MANUAL\\n"
+  "textures {\\n"
+  "  sampler: \\\"texture_sampler\\\"\\n"
+  "  texture: \\\"/assets/white.atlas\\\"\\n"
+  "}\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 240.0
+    y: 135.0
+    z: 0.3
+  }
+}
+embedded_instances {
+  id: "mast_left"
+  data: "embedded_components {\n"
+  "  id: \"sprite\"\n"
+  "  type: \"sprite\"\n"
+  "  data: \"default_animation: \\\"mast\\\"\\n"
+  "material: \\\"/builtins/materials/sprite.material\\\"\\n"
+  "blend_mode: BLEND_MODE_ALPHA\\n"
+  "textures {\\n"
+  "  sampler: \\\"texture_sampler\\\"\\n"
+  "  texture: \\\"/assets/tiles.tilesource\\\"\\n"
+  "}\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 456.0
+    y: 85.0
+    z: 0.2
+  }
+}
+embedded_instances {
+  id: "mast_left_light"
+  data: "embedded_components {\n"
+  "  id: \"sprite\"\n"
+  "  type: \"sprite\"\n"
+  "  data: \"default_animation: \\\"white\\\"\\n"
+  "material: \\\"/builtins/materials/sprite.material\\\"\\n"
+  "blend_mode: BLEND_MODE_ADD\\n"
+  "size {\\n"
+  "  x: 3.0\\n"
+  "  y: 3.0\\n"
+  "}\\n"
+  "size_mode: SIZE_MODE_MANUAL\\n"
+  "textures {\\n"
+  "  sampler: \\\"texture_sampler\\\"\\n"
+  "  texture: \\\"/assets/white.atlas\\\"\\n"
+  "}\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 456.0
+    y: 93.0
+    z: 0.25
+  }
+}
+embedded_instances {
+  id: "mast_right"
+  data: "embedded_components {\n"
+  "  id: \"sprite\"\n"
+  "  type: \"sprite\"\n"
+  "  data: \"default_animation: \\\"mast\\\"\\n"
+  "material: \\\"/builtins/materials/sprite.material\\\"\\n"
+  "blend_mode: BLEND_MODE_ALPHA\\n"
+  "textures {\\n"
+  "  sampler: \\\"texture_sampler\\\"\\n"
+  "  texture: \\\"/assets/tiles.tilesource\\\"\\n"
+  "}\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 456.0
+    y: 185.0
+    z: 0.2
+  }
+}
+embedded_instances {
+  id: "mast_right_light"
+  data: "embedded_components {\n"
+  "  id: \"sprite\"\n"
+  "  type: \"sprite\"\n"
+  "  data: \"default_animation: \\\"white\\\"\\n"
+  "material: \\\"/builtins/materials/sprite.material\\\"\\n"
+  "blend_mode: BLEND_MODE_ADD\\n"
+  "size {\\n"
+  "  x: 3.0\\n"
+  "  y: 3.0\\n"
+  "}\\n"
+  "size_mode: SIZE_MODE_MANUAL\\n"
+  "textures {\\n"
+  "  sampler: \\\"texture_sampler\\\"\\n"
+  "  texture: \\\"/assets/white.atlas\\\"\\n"
+  "}\\n\"\n"
+  "}\n"
+  ""
+  position {
+    x: 456.0
+    y: 193.0
+    z: 0.25
+  }
+}
+embedded_instances {
+  id: "hud"
+  data: "components {\n"
+  "  id: \"gui\"\n"
+  "  component: \"/game/gui/hud.gui\"\n"
+  "}\n"
+  ""
+}
+instances {
+  id: "audio"
+  prototype: "/game/audio.go"
+}
