@@ -1,7 +1,7 @@
 local run_logic = require("game.logic.run")
 local config = require("game.data.config")
 
--- Nowy bieg: segment 1, full HP
+-- New run: segment 1, full HP; segment 2 is prefetched in the background
 do
 	local r = run_logic.new(42)
 	assert(r.seed == 42)
@@ -9,7 +9,18 @@ do
 	assert(r.hull and r.hull.hp == (config.SHIP_HP or 10))
 	assert(r.level and r.level.ship)
 	assert(r.segments[1] and r.segments[1].def)
-	assert(r.segments[2], "segment 2 should be ready after start")
+	assert(r.gen_job, "segment 2 should be queued after start")
+	for _ = 1, 5000 do
+		if r.segments[2] then
+			break
+		end
+		run_logic.tick_gen(r, 2)
+	end
+	assert(r.segments[2] and r.segments[2].def, "segment 2 should be ready after prefetch")
+	-- Same seed again: segment 1 comes from the cache and matches.
+	local r2 = run_logic.new(42)
+	assert(r2.segments[1].def.gate_y == r.segments[1].def.gate_y)
+	assert(r2.segments[1].def ~= r.segments[1].def, "cache must hand out copies")
 end
 print("run new OK")
 
@@ -84,11 +95,11 @@ print("run hud / HP OK")
 
 -- Pickup: +PICKUP_HEAL HP (not +ship)
 do
-	local r = run_logic.new(19, { hp = 5 })
-	assert(r.hull.hp == 5)
+	local r = run_logic.new(19, { hp = 3 })
+	assert(r.hull.hp == 3)
 	assert(run_logic.collect_pickup_at(r, 100, 100))
 	assert(r.finds == 1)
-	assert(r.hull.hp == 5 + (config.PICKUP_HEAL or 2))
+	assert(r.hull.hp == 3 + config.PICKUP_HEAL)
 	-- Cap at max
 	r.hull.hp = r.hull.max_hp
 	assert(run_logic.collect_pickup_at(r, 120, 100))

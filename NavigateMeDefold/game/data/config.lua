@@ -48,10 +48,10 @@ M.WRECK_RADIUS = 8 -- legacy non-watch tests; the watch has no wreck obstacles
 M.MAX_WRECKS = 3 -- legacy non-watch (hazards_test)
 M.SAVED_FLASH = 0.6
 -- One hull. All HP / hit tuning lives in this block.
-M.SHIP_HP = 7
+M.SHIP_HP = 5
 M.HIT_INVULN = 1.5 -- s of invulnerability after a hit (blinks, no HP loss)
 M.HIT_KNOCKBACK = 12 -- px, opposite the velocity
-M.PICKUP_HEAL = 2
+M.PICKUP_HEAL = 1
 M.PICKUP_GLOW_MIN = 0.15 -- glow alpha while the pickup blinks above the fog
 M.PICKUP_GLOW_MAX = 0.7
 M.PICKUP_GLOW_PERIOD = 0.8 -- s, half cycle

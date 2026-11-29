@@ -55,12 +55,16 @@ function M.end_frame(self, tag)
 	local marks = self._perf_marks or {}
 	local prev = self._perf_t0
 	local order = { "run", "storm", "path", "shader", "hud" }
+	local slow = ms > 40 and {} or nil
 	for i = 1, #order do
 		local name = order[i]
 		local t = marks[name]
 		if t then
 			local sec = p.sections[name] or { sum = 0, max = 0, n = 0 }
 			local dms = (t - prev) * 1000
+			if slow then
+				slow[#slow + 1] = string.format("%s=%.0f", name, dms)
+			end
 			sec.sum = sec.sum + dms
 			sec.n = sec.n + 1
 			if dms > sec.max then
@@ -71,6 +75,9 @@ function M.end_frame(self, tag)
 		end
 	end
 	self._perf_t0 = nil
+	if slow then
+		print(string.format("PERF_SLOW tag=%s %.0fms gcΔ=%.0fKB %s", tostring(tag or "?"), ms, dgc, table.concat(slow, " ")))
+	end
 	-- Emit a rolling summary every 60 frames.
 	if p.n % 60 == 0 then
 		local avg = p.sum / p.n

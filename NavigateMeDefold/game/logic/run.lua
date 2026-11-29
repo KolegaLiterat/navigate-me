@@ -141,6 +141,45 @@ local function ensure_tutorial_segment(run, lesson_n)
 	return store_segment(run, lesson_n, L.entry_y, def, meta)
 end
 
+-- Segments generated for one seed, keyed by "n:entry_y". The menu backdrop
+-- run and the run started from it share a seed, so START reuses its segments
+-- instead of regenerating them (a generator call costs ~200 ms in the browser).
+local seg_cache = { seed = nil, items = {} }
+
+local function deep_copy(v, seen)
+	if type(v) ~= "table" then
+		return v
+	end
+	seen = seen or {}
+	if seen[v] then
+		return seen[v]
+	end
+	local out = {}
+	seen[v] = out
+	for k, x in pairs(v) do
+		out[deep_copy(k, seen)] = deep_copy(x, seen)
+	end
+	return setmetatable(out, getmetatable(v))
+end
+
+local function cache_get(seed, n, entry_y)
+	if seg_cache.seed ~= seed then
+		return nil
+	end
+	local hit = seg_cache.items[n .. ":" .. tostring(entry_y)]
+	if hit then
+		return deep_copy(hit.def), deep_copy(hit.meta)
+	end
+end
+
+local function cache_put(seed, n, entry_y, def, meta)
+	if seg_cache.seed ~= seed then
+		seg_cache.seed = seed
+		seg_cache.items = {}
+	end
+	seg_cache.items[n .. ":" .. tostring(entry_y)] = { def = deep_copy(def), meta = deep_copy(meta) }
+end
+
 local function ensure_segment(run, n, entry_y)
 	if run.tutorial then
 		return ensure_tutorial_segment(run, n)
@@ -153,7 +192,23 @@ local function ensure_segment(run, n, entry_y)
 	if run.gen_job and run.gen_job.n == n then
 		run.gen_job = nil
 	end
-	local def, meta = gen.segment(run.seed, n, entry_y, gen_opts(run))
+	-- Only the first segments of a fresh run are cached: their generator
+	-- options (recent/used motifs) are the same for every run with this seed.
+	local cacheable = n <= 2
+	local def, meta
+	if cacheable then
+		def, meta = cache_get(run.seed, n, entry_y)
+	end
+	if not def then
+		local t0 = os.clock()
+		def, meta = gen.segment(run.seed, n, entry_y, gen_opts(run))
+		if M.perf_log then
+			print(string.format("PERF_GEN sync n=%d %.0fms", n, (os.clock() - t0) * 1000))
+		end
+		if cacheable then
+			cache_put(run.seed, n, entry_y, def, meta)
+		end
+	end
 	return store_segment(run, n, entry_y, def, meta)
 end
 
@@ -228,7 +283,20 @@ function M.tick_gen(run, steps)
 		if not job then
 			return
 		end
+		local t0 = os.clock()
 		local done, def, meta = gen.step_job(job)
+		if M.perf_log then
+			job._perf_ms = (job._perf_ms or 0) + (os.clock() - t0) * 1000
+			job._perf_steps = (job._perf_steps or 0) + 1
+			local d = (os.clock() - t0) * 1000
+			if d > (job._perf_max or 0) then
+				job._perf_max = d
+			end
+			if done then
+				print(string.format("PERF_GEN job n=%d total=%.0fms frames=%d max_step=%.0fms",
+					job.store_n or job.n or -1, job._perf_ms, job._perf_steps, job._perf_max))
+			end
+		end
 		if done then
 			local n = job.store_n or job.n
 			local entry_y = job.entry_y
@@ -421,10 +489,8 @@ function M.new(seed, opts)
 		local seg = ensure_tutorial_segment(run, lesson)
 		run.visited[1] = lesson
 		open_level(run, seg, seg.entry_y)
-		local next_n = lesson + 1
-		if next_n <= tutorial.count() and not run.segments[next_n] then
-			ensure_tutorial_segment(run, next_n)
-		end
+		-- The next lesson is generated when the player reaches it (not here),
+		-- so starting the tutorial costs one generator call.
 		arm_lesson_brief(run, lesson)
 		return run
 	end
@@ -438,11 +504,9 @@ function M.new(seed, opts)
 	end
 	local seg = run.segments[start_n]
 	open_level(run, seg, seg.entry_y)
-	-- The first prefetch is synchronous (so n+1 is ready immediately); the rest are async.
-	local next_n = start_n + 1
-	if not run.segments[next_n] then
-		ensure_segment(run, next_n, seg.gate_y)
-	end
+	-- n+1 is generated in the background (sliced); the gate falls back to a
+	-- synchronous call if the player gets there first.
+	queue_prefetch(run)
 	return run
 end
 
@@ -801,7 +865,7 @@ local function try_collect_pickup(run)
 	end
 	p.taken = true
 	run.finds = (run.finds or 0) + 1
-	local healed = hull.heal(run.hull, config.PICKUP_HEAL or 2)
+	local healed = hull.heal(run.hull, config.PICKUP_HEAL or 1)
 	run.events[#run.events + 1] = {
 		type = "pickup",
 		finds = run.finds,

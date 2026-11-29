@@ -104,7 +104,7 @@ function M.heal(hull, amount)
 	if not hull then
 		return 0
 	end
-	local add = amount or config.PICKUP_HEAL or 2
+	local add = amount or config.PICKUP_HEAL or 1
 	local before = hull.hp or 0
 	hull.hp = math.min(hull.max_hp or config.SHIP_HP or 10, before + add)
 	return hull.hp - before

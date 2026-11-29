@@ -44,6 +44,14 @@ function M.clear_visuals(self)
 end
 
 function M.reload_watch_visuals(self)
+	local perf_t0 = os.clock()
+	M._reload_inner(self)
+	if self.boot and self.boot.PERF then
+		print(string.format("PERF_RELOAD %.0fms", (os.clock() - perf_t0) * 1000))
+	end
+end
+
+function M._reload_inner(self)
 	self._visual_level = self.run and self.run.level or nil
 	map_view.clear_map_overlay(self)
 	M.clear_visuals(self)

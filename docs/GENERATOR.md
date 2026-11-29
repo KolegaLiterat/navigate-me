@@ -65,7 +65,7 @@ From `GEN3_STORM_FROM_N` (8): the debut segment always gets a storm; later non-b
 
 ### Hearts (HP pickups)
 
-From `GEN3_PICKUP_MIN_N` (4), chance `GEN3_PICKUP_CHANCE` (0.50), at most one. Only on the right half (`GEN3_PICKUP_X_MIN` 240), always off-route (`GEN3_PICKUP_OFF_ROUTE` 20 … `GEN3_PICKUP_OFF_MAX` 72). Candidates are points the ship actually sails (phase fan: `GEN3_PICKUP_PHASES` 12, `GEN3_PICKUP_FAN_DUR` 4 s). Prefer a dead-bay end with probability `GEN3_PICKUP_BAY_SHARE` (0.35) when one exists; otherwise rock/whirl/current/shore risk slots. Collect radius `GEN3_PICKUP_R` (12). Heals +2 HP up to `SHIP_HP` (7).
+From `GEN3_PICKUP_MIN_N` (4), chance `GEN3_PICKUP_CHANCE` (0.50), at most one. Only on the right half (`GEN3_PICKUP_X_MIN` 240), always off-route (`GEN3_PICKUP_OFF_ROUTE` 20 … `GEN3_PICKUP_OFF_MAX` 72). Candidates are points the ship actually sails (phase fan: `GEN3_PICKUP_PHASES` 12, `GEN3_PICKUP_FAN_DUR` 4 s). Prefer a dead-bay end with probability `GEN3_PICKUP_BAY_SHARE` (0.35) when one exists; otherwise rock/whirl/current/shore risk slots. Collect radius `GEN3_PICKUP_R` (12). Heals `PICKUP_HEAL` (1) HP, up to `SHIP_HP` (5).
 
 ## Dead bays / traps
 

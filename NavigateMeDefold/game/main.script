@@ -81,6 +81,7 @@ function init(self)
 	S.start_mast_lights()
 	local boot = require("game.data.boot_level")
 	self.boot = boot
+	run_logic.perf_log = boot.PERF and true or nil
 	self.ui_mode = "menu"
 	-- Debug: SEGMENT / SHOW_MAP / RUN_OVER / SKIP_MENU / HP skip the menu.
 	-- START_FROM_MENU: always go through the menu (even with SEED / AUTO_SEGMENTS).
@@ -476,7 +477,9 @@ function on_message(self, message_id, message, sender)
 				-- clear restores WATER/LAND/LIGHTS; screens.start_watch begins a run (status playing → fog on).
 				map_view.clear_menu_backdrop(self)
 				local boot = self.boot or {}
-				local seed = boot.SEED or ((os.time() % 100000) + 1)
+				-- Sail the coast shown behind the menu: its segments are cached, so START is instant.
+				local backdrop_seed = self.run and self.run.status == "menu" and self.run.seed
+				local seed = boot.SEED or backdrop_seed or ((os.time() % 100000) + 1)
 				screens.start_watch(self, seed, {
 					hp = boot.HP,
 					finds = boot.FINDS or 0,

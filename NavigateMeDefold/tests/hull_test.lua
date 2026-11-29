@@ -46,8 +46,8 @@ print("hull teleport series OK")
 do
 	local h = hull.new()
 	h.hp = 3
-	local healed = hull.heal(h, config.PICKUP_HEAL or 2)
-	assert(healed == 2 and h.hp == 5)
+	local healed = hull.heal(h, config.PICKUP_HEAL)
+	assert(healed == config.PICKUP_HEAL and h.hp == 3 + config.PICKUP_HEAL)
 	hull.heal(h, 100)
 	assert(h.hp == h.max_hp)
 end
@@ -69,7 +69,7 @@ end
 print("hull sink at 0 OK")
 
 do
-	-- Progi relative to SHIP_HP (22.11): at 7 HP each trafienie visible.
+	-- Tiers are relative to SHIP_HP: every hit is visible.
 	local M = config.SHIP_HP or 10
 	assert(hull.damage_tier(M) == 0)
 	assert(hull.damage_tier(M - 1) >= 1)
